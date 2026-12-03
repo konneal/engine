@@ -29,6 +29,16 @@ export async function embed(ai: ModelRunner, _model: string, text: string): Prom
 
 import { answerEffort, effortBudget, generationSampling } from "./config.ts";
 
+/** The platform's per-minute inference allowance (3021) and its capacity
+ *  signal (3040) reset with the minute: an immediate retry hits the same
+ *  wall, so the caller waits before trying again. Measured 2026-12-03 —
+ *  with every generation role on one model, two parallel question streams
+ *  exhausted it and half the judging calls failed. */
+export function isCapacityError(e: unknown): boolean {
+  return /3021|rate limit|3040|capacity/i.test(String(e));
+}
+export const CAPACITY_PAUSE_MS = 15_000;
+
 export async function rerank(
   ai: AnyAi,
   model: string,
@@ -78,6 +88,7 @@ export async function generateOnce(env: any, model: string, messages: any[], eff
       if (attempt === 0) console.error("generate returned empty:", model);
     } catch (e) {
       console.error("generate failed:", model, String(e).slice(0, 120));
+      if (attempt === 0 && isCapacityError(e)) await delay(CAPACITY_PAUSE_MS);
     }
   }
   return null;
