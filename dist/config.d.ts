@@ -1,22 +1,22 @@
 export declare const MODELS: {
     readonly embed: "@cf/qwen/qwen3-embedding-0.6b";
     readonly rerank: "@cf/baai/bge-reranker-base";
-    readonly anon: "@cf/zai-org/glm-5.3-flash";
-    readonly member: "@cf/zai-org/glm-5.3-flash";
-    readonly caption: "@cf/zai-org/glm-5.3-flash";
+    readonly anon: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly member: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly caption: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
     readonly visionJudge: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
     readonly vlmFigure: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
     readonly decisionsGate: "@cf/cloudflare/clef-flash";
     readonly decisionsModel: "@cf/cloudflare/clef";
-    readonly understand: "@cf/qwen/qwen3-30b-a3b-fp8";
-    readonly acts: "@cf/qwen/qwen3-30b-a3b-fp8";
-    readonly fallback: "@cf/qwen/qwen3-30b-a3b-fp8";
-    readonly grader: "@cf/deepseek-ai/deepseek-v4-flash-0731";
-    readonly enrich: "@cf/deepseek-ai/deepseek-v4-pro-0813";
+    readonly understand: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly acts: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly fallback: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly grader: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly enrich: "@cf/zai-org/glm-5.3";
     readonly listwise: "@cf/zai-org/glm-4.7-flash";
     readonly escalation: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
-    readonly research: "@cf/zai-org/glm-5.3-flash";
-    readonly verifier: "@cf/zai-org/glm-5.2";
+    readonly research: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly verifier: "@cf/zai-org/glm-5.3";
 };
 export declare const LIMITS: {
     /** Attachment quotas (TODO.new-era/8): per-member ceilings so a member's
@@ -157,6 +157,13 @@ export declare function answerEffort(env: any): string;
  *  2026-09-12: medium at the flat 3072 budget scored 5/38 on the golden
  *  set — empty answers — versus 37–38/38 at low). */
 export declare function effortBudget(effort: string): number;
+/** Sampling follows the model's card (the 2026-08-30/31 incidents): the
+ *  DeepSeek-V4 family degrades under tight sampling (temp 1.0 / top_p 1.0);
+ *  GLM and Qwen thinking modes take 0.6 / 0.95. */
+export declare function generationSampling(model: string): {
+    temperature: number;
+    top_p: number;
+};
 export declare function requestEffort(env: any, session: unknown, requested: unknown): string;
 /** The corpus catalog — single source for /api/datasets, the assistant's
  *  self-description, and per-corpus model guidance. `session: true`

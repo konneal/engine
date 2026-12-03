@@ -1,7 +1,8 @@
 import {
   answerEffort,
-  effortBudget
-} from "./chunk-IZ3GSYMD.js";
+  effortBudget,
+  generationSampling
+} from "./chunk-4AP763GX.js";
 
 // workers/worker_public/src/ai.ts
 var delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -35,8 +36,7 @@ async function generateOnce(env, model, messages, effort) {
           messages,
           max_tokens: effortBudget(effort ?? answerEffort(env)),
           reasoning_effort: effort ?? answerEffort(env),
-          temperature: 0.6,
-          top_p: 0.95
+          ...generationSampling(model)
         }),
         new Promise((r) => setTimeout(() => r(null), 12e4))
       ]);

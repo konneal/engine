@@ -33,7 +33,7 @@ import {
   tableRetyped,
   toolNote,
   verdictNote
-} from "./chunk-BMODSEKT.js";
+} from "./chunk-VT5ZHCOC.js";
 import {
   NO_CONTEXT,
   STAGE_NAMES,
@@ -76,18 +76,18 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-RBRBQJYT.js";
+} from "./chunk-SLYQ6L52.js";
 import {
   embed,
   generateOnce
-} from "./chunk-BAOKHV2D.js";
+} from "./chunk-L32WSANI.js";
 import {
   corsHeaders,
   err,
   json,
   readJson,
   validateQuery
-} from "./chunk-TLPUJMAF.js";
+} from "./chunk-NHYYMRZC.js";
 import {
   cacheableAnswer,
   canonicalRefusal,
@@ -100,7 +100,7 @@ import {
   requestSalt,
   resolveRequestScope,
   standardKeysFrom
-} from "./chunk-MZQEI4VJ.js";
+} from "./chunk-4BQA7PJ3.js";
 import {
   ESCALATION_DAILY_DEFAULT,
   LIMITS,
@@ -108,11 +108,12 @@ import {
   THRESHOLDS,
   answerEffort,
   effortBudget,
+  generationSampling,
   num,
   requestEffort,
   roleModel,
   sha256Hex
-} from "./chunk-IZ3GSYMD.js";
+} from "./chunk-4AP763GX.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -2296,8 +2297,7 @@ async function generateStream(env, model, messages, effort) {
         stream: true,
         max_tokens: effortBudget(effort ?? answerEffort(env)),
         reasoning_effort: effort ?? answerEffort(env),
-        temperature: 0.6,
-        top_p: 0.95
+        ...generationSampling(model)
       });
       if (res && typeof res.getReader === "function") return res;
       if (res && res.body && typeof res.body.getReader === "function") return res.body;
@@ -2318,13 +2318,14 @@ async function summarizeHistory(env, model, turns) {
         },
         { role: "user", content: convo }
       ],
-      max_tokens: 2048,
+      // reasoning tokens share this budget — DeepSeek-V4 needs 3072+ or
+      // the summary is never reached
+      max_tokens: model.includes("deepseek") ? 3072 : 2048,
       reasoning_effort: "low",
+      ...generationSampling(model),
       // Qwen3 thinking-mode sampling (model card) — prevents the
       // repetition loops that eat the budget before the summary lands
-      temperature: 0.6,
-      top_p: 0.95,
-      top_k: 20
+      ...model.includes("deepseek") ? {} : { top_k: 20 }
     });
     const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
     return typeof text === "string" && text.trim() ? text.trim().slice(0, 1200) : null;

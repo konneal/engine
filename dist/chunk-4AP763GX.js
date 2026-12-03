@@ -3,53 +3,56 @@ import {
 } from "./chunk-3FYJM7LH.js";
 
 // workers/worker_public/src/config.ts
+var FLASH = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 var MODELS = {
   embed: "@cf/qwen/qwen3-embedding-0.6b",
   rerank: "@cf/baai/bge-reranker-base",
-  // ANSWER MODEL (all tiers, user decision 2026-08-29): glm-5.3-flash —
-  // natively multimodal (vision-unified contract), GLM family, flash tier.
-  // Vision image-parts land with answer contract v2; text answers work now.
-  anon: "@cf/zai-org/glm-5.3-flash",
-  member: "@cf/zai-org/glm-5.3-flash",
+  // ANSWER MODEL (all tiers): natively multimodal (vision-unified contract)
+  anon: FLASH,
+  member: FLASH,
   // figure captions + the vision lane (one-time, quality-first; the A/B
   // lever is CAPTION_MODEL, the per-request arm is the admin route's
-  // body.model)
-  caption: "@cf/zai-org/glm-5.3-flash",
-  // the pairwise vision judge (sees the image; a THIRD model never
-  // judges its own arm)
-  visionJudge: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-  // the VLM figure rerank (TODO.sota/18.3): the newly-landed
-  // vision-capable MoE scores figure IMAGES against figure-seeking
-  // questions — one bounded call per figure question, ablatable stage
-  vlmFigure: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  // body.model). It emptied on 8/24 figure images in the 2026-10-27 A/B —
+  // those captions fall to the serve-raw path.
+  caption: FLASH,
+  // the pairwise vision judge (sees the image; a THIRD model never judges
+  // its own arm) — no other live multimodal model exists in the policy
+  // line, so a v4.1 caption arm is judged by its own family
+  visionJudge: FLASH,
+  // the VLM figure rerank (TODO.sota/18.3): a vision-capable MoE scores
+  // figure IMAGES against figure-seeking questions — one bounded call per
+  // figure question, ablatable stage
+  vlmFigure: FLASH,
   // the decision pass (TODO.decisions/01): clef-flash gates the
   // requirement-shaped questions, clef decides the derived checklist
   decisionsGate: "@cf/cloudflare/clef-flash",
   decisionsModel: "@cf/cloudflare/clef",
-  // hot-path understanding/summarize stays on the cheap Qwen (cost-first lane)
-  understand: "@cf/qwen/qwen3-30b-a3b-fp8",
+  // hot-path understanding/summarize (cost-first lane)
+  understand: FLASH,
   // the api_call act's intent-to-act mapping (TODO.ai-platform/09) — the
   // operations deployment points ACTS_MODEL at the stronger reasoning
   // tier; the floor is the understand lane
-  acts: "@cf/qwen/qwen3-30b-a3b-fp8",
-  // generation fallback when the answer model is unavailable
-  fallback: "@cf/qwen/qwen3-30b-a3b-fp8",
-  grader: "@cf/deepseek-ai/deepseek-v4-flash-0731",
-  // CRAG grader + judges (unsuffixed slug was retired → silent 5018s)
+  acts: FLASH,
+  // generation fallback when the answer model is unavailable — the same
+  // model as the primary while it is the only live cheap option: the
+  // retry inside generateOnce is the only diversity this lane has
+  fallback: FLASH,
+  grader: FLASH,
+  // CRAG grader + judges
   // contextual enrichment is the QUALITY-FIRST lane (one-time spend over
   // the corpus, its quality persists into every future retrieval)
-  enrich: "@cf/deepseek-ai/deepseek-v4-pro-0813",
+  enrich: "@cf/zai-org/glm-5.3",
   // final-tier listwise reranker for hard/member queries (cascade:
   // cross-encoder prunes, listwise orders jointly)
   listwise: "@cf/zai-org/glm-4.7-flash",
   // deep-research loop (G10): bounded agentic iterations, members-only
-  escalation: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-  research: "@cf/zai-org/glm-5.3-flash",
+  escalation: FLASH,
+  research: FLASH,
   // speculative draft-verify (TODO.sota/02 row 2): the strong verifier
   // over the cheap drafts — the research-tier model verifies; the drafter
   // is the standard answer model (MODELS.member). VERIFIER_MODEL swaps it
   // live, same lever as every role.
-  verifier: "@cf/zai-org/glm-5.2"
+  verifier: "@cf/zai-org/glm-5.3"
 };
 var LIMITS = {
   /** Attachment quotas (TODO.new-era/8): per-member ceilings so a member's
@@ -199,6 +202,9 @@ function effortBudget(effort) {
   if (effort === "high" || effort === "max") return LIMITS.maxOutputTokens * 4;
   return LIMITS.maxOutputTokens;
 }
+function generationSampling(model) {
+  return model.includes("deepseek") ? { temperature: 1, top_p: 1 } : { temperature: 0.6, top_p: 0.95 };
+}
 function requestEffort(env, session, requested) {
   if (typeof requested !== "string" || !EFFORTS.has(requested)) return answerEffort(env);
   if (requested === "low") return requested;
@@ -253,6 +259,7 @@ export {
   roleModel,
   answerEffort,
   effortBudget,
+  generationSampling,
   requestEffort,
   DATASETS,
   hasPermission,

@@ -11,6 +11,7 @@ export type { QueryUnderstanding };
 // The prompt is data (prompts/understanding.md), bundled as text.
 import SYSTEM from "../prompts/understanding.md";
 import { fill, promptVars } from "./pipeline.ts";
+import { generationSampling } from "./config.ts";
 
 /** Understand the query with the cheap model. Null = use the regex fallback. */
 export async function understandQuery(
@@ -35,16 +36,15 @@ export async function understandQuery(
     ],
     // the model always reasons; reasoning tokens share this budget — too
     // small and the JSON is never reached (understanding silently degrades).
-    // GLM-5 family defaults to reasoning_effort "max" when the parameter is
-    // not honored, so GLM needs headroom or reasoning starves the JSON.
-    max_tokens: model.includes("glm") ? 3072 : 1500,
+    // DeepSeek-V4 needs 3072+; GLM-5 defaults to reasoning_effort "max"
+    // when the parameter is not honored, so GLM needs the same headroom.
+    max_tokens: 3072,
     reasoning_effort: "low",
+    ...generationSampling(model),
     // Qwen3 thinking-mode sampling (model card): greedy/1.0 sampling
     // degrades into repetition loops — the 10s/5s timeout nulls were the
     // budget being eaten by loops, not by reasoning
-    temperature: 0.6,
-    top_p: 0.95,
-    top_k: 20,
+    ...(model.includes("deepseek") ? {} : { top_k: 20 }),
   };
   // each attempt issues a FRESH call — re-racing a timed-out promise would
   // retry nothing. Generous first attempt: reasoning + the full JSON must
