@@ -24853,7 +24853,7 @@ async function understandQuery(ai, model, query, history, entities = []) {
     // budget being eaten by loops, not by reasoning
     ...model.includes("deepseek") ? {} : { top_k: 20 }
   };
-  const ATTEMPT_TIMEOUTS = [2e4, 1e4];
+  const ATTEMPT_TIMEOUTS = [1e4, 5e3];
   for (let attempt2 = 0; attempt2 < ATTEMPT_TIMEOUTS.length; attempt2++) {
     const call = (async () => {
       const res = await ai.run({ model, messages: body.messages, effort: body.reasoning_effort, maxTokens: body.max_tokens, temperature: body.temperature, topP: body.top_p, topK: body.top_k });
