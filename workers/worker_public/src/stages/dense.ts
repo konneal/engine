@@ -37,50 +37,34 @@ export const dense: Stage = {
     }
     if (filters?.doc_number) {
       const allMatches: any[] = (await env.VECTORIZE.query(vector, q)).matches ?? [];
-      let matches: any[] = allMatches;
-      const before = matches.length;
-      matches = matches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
-      if (filters.edition) matches = matches.filter((m) => !m.metadata?.edition || String(m.metadata.edition) === filters.edition);
-      console.log("dense scope (in code):", before, "→", matches.length, "in doc", filters.doc_number, filters.edition ? `@${filters.edition}` : "");
-      // the in-code starvation fallback (observed live: the R 134-2
-      // figure question — the vector-level top-K held ZERO members of
-      // the asked document, so the scope cut to nothing and the answer
-      // ran on other lanes' leftovers). The document's own nearest
-      // chunks come from the platform's metadata filter on doc_number —
-      // a field this index has indexed for filtering. Until 2026-12-03
-      // the fallback re-queried at top K 100 with full metadata, over
-      // the platform's cap of 50 (40025), and was rejected every time
-      // it fired: the 0.2.188 gate lost R 111 the same way in all three
-      // golden runs. Fires only when the scope starves to zero — zero
-      // behavior when the scope matches.
-      if (!matches.length) {
+      const before = allMatches.length;
+      let docMatches = allMatches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
+      // When the global top-K holds fewer than rerankKeep hits for the named
+      // doc_number (e.g. 0 hits, or 1 stray R 29 hit when asking about D 29),
+      // query Vectorize's native doc_number filter before widening to unrelated
+      // documents.
+      if (docMatches.length < LIMITS.rerankKeep) {
         try {
           const own: any = await env.VECTORIZE.query(vector, { ...q, filter: docScopeFilter(filters.doc_number) });
-          matches = (own.matches ?? []).filter((m: any) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
-          console.log("dense scope starvation → native doc filter:", matches.length, "doc members");
+          const ownMatches = (own.matches ?? []).filter((m: any) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
+          const seen = new Set(docMatches.map((m: any) => m.id));
+          const added = ownMatches.filter((m: any) => !seen.has(m.id));
+          if (added.length) {
+            docMatches = [...docMatches, ...added];
+            console.log("dense scope sparse → native doc filter:", docMatches.length, "doc members");
+          }
         } catch (e) {
-          // the document's own net must never break the ask: a rejected
-          // re-query (a transient index error) degrades to the
-          // pre-fallback state — other lanes' leftovers
           console.log("dense scope starvation re-query failed:", String(e).slice(0, 120));
         }
       }
-      // an edition pin corroborated by (almost) nothing means the pin
-      // was a guess — understanding emits editions for families it
-      // mixes up (observed: R 76 pinned @2021, an R 60 year; the corpus
-      // holds 1988/1992/2006). The index is the ground truth for which
-      // editions EXIST: a wrong pin starves the doc filter and the
-      // widen then floods the pool with superseded editions. Drop to
-      // the doc-only filter and let family-relative steering rank
-      // editions downstream. A pin the user actually asked for
-      // survives — its edition exists in the corpus.
-      // the same guess-drop, in code: a pinned edition that starved the
-      // scoped set drops to the doc-only scope
+      let matches: any[] = filters.edition
+        ? docMatches.filter((m) => !m.metadata?.edition || String(m.metadata.edition) === filters.edition)
+        : docMatches;
+      console.log("dense scope (in code):", before, "→", matches.length, "in doc", filters.doc_number, filters.edition ? `@${filters.edition}` : "");
       if (filters && filters.edition && matches.length < 3) {
-        const docOnly = allMatches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
-        if (docOnly.length > matches.length) {
-          console.log("edition pin dropped:", filters.doc_number, "@", filters.edition, "→", docOnly.length, "doc-scoped hits (edition not in corpus)");
-          matches = docOnly;
+        if (docMatches.length > matches.length) {
+          console.log("edition pin dropped:", filters.doc_number, "@", filters.edition, "→", docMatches.length, "doc-scoped hits (edition not in corpus)");
+          matches = docMatches;
           filters.edition = undefined;
         }
       }

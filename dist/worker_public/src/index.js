@@ -9,7 +9,7 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-VC3LKMHG.js";
+} from "../../chunk-FCRTWZQE.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
@@ -18,7 +18,7 @@ import {
 } from "../../chunk-ECNBEZGK.js";
 import {
   handleSearch
-} from "../../chunk-2WYIA4PT.js";
+} from "../../chunk-5PKKAHY4.js";
 import {
   buildMessages,
   citations,
@@ -43,7 +43,7 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-PLIWGR5Q.js";
+} from "../../chunk-Q7QL3457.js";
 import {
   embed,
   generateOnce
@@ -1189,7 +1189,7 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-SREVUOAP.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-AOUSITHM.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-LPNODCPM.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-DE5ADCVM.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });

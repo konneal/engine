@@ -450,3 +450,21 @@ test("rerank + editionSteer: an empty-text cert vector does not poison bge-reran
   assert.equal(c.hits[c.hits.length - 1].id, "cert:R111/2004");
   for (const h of c.hits) assert.ok(Number.isFinite(h.rerank_score), `non-finite rerank_score on ${h.id}: ${h.rerank_score}`);
 });
+
+test("dense: a sparse scope (e.g. 1 stray R 29 hit when asking about D 29) still pulls the document's own members via native filter", async () => {
+  const { dense } = await import("../workers/worker_public/src/stages/dense.ts");
+  const top50 = [
+    { id: "r29-1", score: 0.72, metadata: { doc_number: "29", docidentifier: "OIML R 29" } },
+    ...Array.from({ length: 49 }, (_, i) => ({ id: `other-${i}`, score: 0.7 - i / 200, metadata: { doc_number: "18" } })),
+  ];
+  const doc29 = [
+    { id: "r29-1", score: 0.72, metadata: { doc_number: "29", docidentifier: "OIML R 29" } },
+    { id: "d29-ov", score: 0.58, metadata: { doc_number: "29", docidentifier: "OIML D 29", clause_anchor: "overview" } },
+    { id: "d29-1", score: 0.55, metadata: { doc_number: "29", docidentifier: "OIML D 29", clause_anchor: "1" } },
+  ];
+  const env = { VECTORIZE: { query: async (_v: number[], q: any) => ({ matches: q.filter ? doc29 : top50 }) } };
+  const c: any = { env, query: "What is OIML D 29?", rq: "What is OIML D 29?", folded: "What is OIML D 29?", vector: [0.1], u: null, filters: { doc_number: "29" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
+  await dense.run(c);
+  const ids = c.matches.map((m: any) => m.id);
+  assert.ok(ids.includes("d29-ov") && ids.includes("d29-1"), "D 29 chunks must be fetched even when 1 stray R 29 hit matched");
+});
