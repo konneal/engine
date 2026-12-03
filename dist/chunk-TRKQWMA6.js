@@ -20,6 +20,10 @@ async function embed(ai, _model, text) {
   }
   throw new Error(`embed failed after retries: ${String(lastError)}`);
 }
+function isCapacityError(e) {
+  return /3021|rate limit|3040|capacity/i.test(String(e));
+}
+var CAPACITY_PAUSE_MS = 15e3;
 async function rerank(ai, model, query, texts) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const scores = await ai.rerank(model, query, texts);
@@ -45,6 +49,7 @@ async function generateOnce(env, model, messages, effort) {
       if (attempt === 0) console.error("generate returned empty:", model);
     } catch (e) {
       console.error("generate failed:", model, String(e).slice(0, 120));
+      if (attempt === 0 && isCapacityError(e)) await delay(CAPACITY_PAUSE_MS);
     }
   }
   return null;
@@ -52,6 +57,8 @@ async function generateOnce(env, model, messages, effort) {
 
 export {
   embed,
+  isCapacityError,
+  CAPACITY_PAUSE_MS,
   rerank,
   generateOnce
 };

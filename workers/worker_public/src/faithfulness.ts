@@ -51,5 +51,15 @@ export async function scoreFaithfulness(
     return verdict;
   })();
 
-  return await Promise.race([call, timeout]);
+  // fail-open like the sibling judges (gradeRetrieval, scoreJudge): a
+  // model call that throws — the per-minute inference limit (3021) under
+  // concurrent load, a capacity error — leaves the confidence note
+  // unmeasured instead of taking the whole answer down with it (the 500s
+  // on /v1/ask and /v1/admin/judge in the 2026-12-03 gate)
+  try {
+    return await Promise.race([call, timeout]);
+  } catch (e) {
+    console.error("faithfulness: judge failed —", String(e).slice(0, 140));
+    return null;
+  }
 }

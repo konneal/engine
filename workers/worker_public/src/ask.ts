@@ -12,7 +12,7 @@ import { retrieveInternal } from "./internal_gateway";
 import { understandQuery } from "./understand";
 import { gradePassages, gradeRetrieval } from "./grader";
 import summarizePrompt from "../prompts/summarize.md";
-import { embed, generateOnce } from "./ai";
+import { embed, generateOnce, isCapacityError, CAPACITY_PAUSE_MS } from "./ai";
 import { reflect } from "./reflect";
 import { scoreFaithfulness } from "./faithfulness";
 import { entailmentVerdict } from "./entailment";
@@ -234,6 +234,7 @@ async function generateStream(env: Env, model: string, messages: any[], effort?:
       if (res && res.body && typeof res.body.getReader === "function") return res.body;
     } catch (e) {
       console.error("stream failed:", model, String(e).slice(0, 120));
+      if (attempt === 0 && isCapacityError(e)) await new Promise((r) => setTimeout(r, CAPACITY_PAUSE_MS));
     }
   }
   return null;

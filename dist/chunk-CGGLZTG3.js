@@ -33,7 +33,7 @@ import {
   tableRetyped,
   toolNote,
   verdictNote
-} from "./chunk-XSUPQB2L.js";
+} from "./chunk-2XW4VWQU.js";
 import {
   NO_CONTEXT,
   STAGE_NAMES,
@@ -77,11 +77,13 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-FGFVV6FM.js";
+} from "./chunk-CG4FWDNC.js";
 import {
+  CAPACITY_PAUSE_MS,
   embed,
-  generateOnce
-} from "./chunk-WLVA2IWL.js";
+  generateOnce,
+  isCapacityError
+} from "./chunk-TRKQWMA6.js";
 import {
   corsHeaders,
   err,
@@ -422,7 +424,12 @@ ${context}${machine.length ? buildJudgeContext([], machine) : ""}` }
     }
     return verdict;
   })();
-  return await Promise.race([call, timeout]);
+  try {
+    return await Promise.race([call, timeout]);
+  } catch (e) {
+    console.error("faithfulness: judge failed \u2014", String(e).slice(0, 140));
+    return null;
+  }
 }
 
 // workers/worker_public/src/entailment.ts
@@ -2336,6 +2343,7 @@ async function generateStream(env, model, messages, effort) {
       if (res && res.body && typeof res.body.getReader === "function") return res.body;
     } catch (e) {
       console.error("stream failed:", model, String(e).slice(0, 120));
+      if (attempt === 0 && isCapacityError(e)) await new Promise((r) => setTimeout(r, CAPACITY_PAUSE_MS));
     }
   }
   return null;
