@@ -3,7 +3,7 @@
 // echo — everything between "request validated" and "response written".
 // index.ts routes here; this module owns the answer contract.
 
-import { LIMITS, MODELS, THRESHOLDS, num, sha256Hex, roleModel, answerEffort, requestEffort, effortBudget } from "./config";
+import { LIMITS, MODELS, THRESHOLDS, num, sha256Hex, roleModel, answerEffort, requestEffort, effortBudget, generationSampling } from "./config";
 import { portModelRunner } from "./env.ts";
 import { refCodec } from "./codecs";
 import { buildMessages, citations, fill, promptVars, retrieve, retrievalQuery, identityNote, splitHistory, listwiseRerank, refusalAnswer, Hit } from "./pipeline";
@@ -227,8 +227,7 @@ async function generateStream(env: Env, model: string, messages: any[], effort?:
         stream: true,
         max_tokens: effortBudget(effort ?? answerEffort(env)),
         reasoning_effort: effort ?? answerEffort(env),
-        temperature: 0.6,
-        top_p: 0.95,
+        ...generationSampling(model),
       });
       if (res && typeof res.getReader === "function") return res as ReadableStream<Uint8Array>;
       if (res && res.body && typeof res.body.getReader === "function") return res.body;
@@ -259,13 +258,14 @@ async function summarizeHistory(
         },
         { role: "user", content: convo },
       ],
-      max_tokens: 2048,
+      // reasoning tokens share this budget — DeepSeek-V4 needs 3072+ or
+      // the summary is never reached
+      max_tokens: model.includes("deepseek") ? 3072 : 2048,
       reasoning_effort: "low",
+      ...generationSampling(model),
       // Qwen3 thinking-mode sampling (model card) — prevents the
       // repetition loops that eat the budget before the summary lands
-      temperature: 0.6,
-      top_p: 0.95,
-      top_k: 20,
+      ...(model.includes("deepseek") ? {} : { top_k: 20 }),
     });
     const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
     return typeof text === "string" && text.trim() ? text.trim().slice(0, 1200) : null;

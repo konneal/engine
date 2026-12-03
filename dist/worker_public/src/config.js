@@ -10,6 +10,7 @@ import {
   datasetAllowed,
   datasetsFor,
   effortBudget,
+  generationSampling,
   hasPermission,
   num,
   processExpansion,
@@ -17,7 +18,7 @@ import {
   roleModel,
   sha256Hex,
   today
-} from "../../chunk-IZ3GSYMD.js";
+} from "../../chunk-4AP763GX.js";
 import "../../chunk-3FYJM7LH.js";
 export {
   DATASETS,
@@ -31,6 +32,7 @@ export {
   datasetAllowed,
   datasetsFor,
   effortBudget,
+  generationSampling,
   hasPermission,
   num,
   processExpansion,

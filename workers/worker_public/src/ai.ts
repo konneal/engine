@@ -27,7 +27,7 @@ export async function embed(ai: ModelRunner, _model: string, text: string): Prom
   throw new Error(`embed failed after retries: ${String(lastError)}`);
 }
 
-import { answerEffort, effortBudget } from "./config.ts";
+import { answerEffort, effortBudget, generationSampling } from "./config.ts";
 
 export async function rerank(
   ai: AnyAi,
@@ -62,8 +62,7 @@ export async function generateOnce(env: any, model: string, messages: any[], eff
           messages,
           max_tokens: effortBudget(effort ?? answerEffort(env)),
           reasoning_effort: effort ?? answerEffort(env),
-          temperature: 0.6,
-          top_p: 0.95,
+          ...generationSampling(model),
         }),
         new Promise<null>((r) => setTimeout(() => r(null), 120_000)),
       ]);

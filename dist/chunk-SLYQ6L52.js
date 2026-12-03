@@ -1,21 +1,22 @@
 import {
   embed,
   rerank
-} from "./chunk-BAOKHV2D.js";
+} from "./chunk-L32WSANI.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-TLPUJMAF.js";
+} from "./chunk-NHYYMRZC.js";
 import {
   DATASETS,
   LIMITS,
   MODELS,
   THRESHOLDS,
+  generationSampling,
   num,
   processExpansion,
   sha256Hex,
   today
-} from "./chunk-IZ3GSYMD.js";
+} from "./chunk-4AP763GX.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -24839,16 +24840,15 @@ async function understandQuery(ai, model, query, history, entities = []) {
     ],
     // the model always reasons; reasoning tokens share this budget — too
     // small and the JSON is never reached (understanding silently degrades).
-    // GLM-5 family defaults to reasoning_effort "max" when the parameter is
-    // not honored, so GLM needs headroom or reasoning starves the JSON.
-    max_tokens: model.includes("glm") ? 3072 : 1500,
+    // DeepSeek-V4 needs 3072+; GLM-5 defaults to reasoning_effort "max"
+    // when the parameter is not honored, so GLM needs the same headroom.
+    max_tokens: 3072,
     reasoning_effort: "low",
+    ...generationSampling(model),
     // Qwen3 thinking-mode sampling (model card): greedy/1.0 sampling
     // degrades into repetition loops — the 10s/5s timeout nulls were the
     // budget being eaten by loops, not by reasoning
-    temperature: 0.6,
-    top_p: 0.95,
-    top_k: 20
+    ...model.includes("deepseek") ? {} : { top_k: 20 }
   };
   const ATTEMPT_TIMEOUTS = [1e4, 5e3];
   for (let attempt2 = 0; attempt2 < ATTEMPT_TIMEOUTS.length; attempt2++) {
