@@ -106,11 +106,6 @@ var THRESHOLDS = {
   // the extractive compression arm (TODO.sota/02 row 5): when ablated
   // on, each passage body is compressed to this share of its budget
   compressShare: 0.6,
-  // the dense scope's starvation fallback (the R 134-2 figure question):
-  // when the in-code doc scope cuts the vector-level top-K to zero, the
-  // re-query runs at this depth and scopes in code (the native filter is
-  // dead — measured 2026-10-05)
-  denseStarveK: 100,
   // the decision pass (TODO.decisions): the gate fires at decisionsGateMin
   // noul; the bands assemble met / not clearly stated / not met
   decisionsGateMin: 0.5,

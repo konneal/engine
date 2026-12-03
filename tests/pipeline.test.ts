@@ -351,11 +351,13 @@ test("additive failure: a throwing additive stage leaves the context intact", as
   assert.ok(ranAfter, "the runner stopped after an additive failure");
 });
 
-test("dense: the in-code scope starvation falls back to a deep re-query (the R 134-2 figure question)", async () => {
-  // the vector-level top-K held ZERO members of the asked document;
-  // the native metadata filter is dead on this platform — the fallback
-  // re-queries at denseStarveK and scopes in code, so the document's
-  // own nearest neighbors enter the pool
+test("dense: the in-code scope starvation falls back to the platform's doc filter (the R 134-2 figure question)", async () => {
+  // the vector-level top-K held ZERO members of the asked document. The
+  // document's own nearest chunks come from Vectorize's metadata filter on
+  // doc_number — the one shape this index answers. The fake enforces the
+  // platform's rules as measured 2026-12-03, so the shape this fallback
+  // shipped with until then — top K 100 with full metadata — fails here
+  // exactly as it failed in production every time it fired (40025).
   const { dense } = await import("../workers/worker_public/src/stages/dense.ts");
   const others = Array.from({ length: 50 }, (_, i) => ({ id: `other-${i}`, score: 0.9 - i / 100, metadata: { doc_number: "76" } }));
   const docMembers = [
@@ -363,11 +365,51 @@ test("dense: the in-code scope starvation falls back to a deep re-query (the R 1
     { id: "clause-1", score: 0.52, metadata: { doc_number: "134", docidentifier: "OIML R 134-2" } },
   ];
   const queries: any[] = [];
-  const env = { VECTORIZE: { query: async (vector: number[], q: any) => { queries.push(q); return { matches: q.topK > 50 ? [...docMembers, ...others] : others }; } } };
-  const c: any = { env, query: "figure eccentricity test", rq: "eccentricity test", folded: "eccentricity test", vector: [0.1], u: null, filters: { doc_number: "134" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
+  const platform = { query: async (vector: number[], q: any) => {
+    queries.push(q);
+    if (q.returnMetadata === "all" && q.topK > 50) throw new Error("VECTOR_QUERY_ERROR (code = 40025): with returnValues=true or returnMetadata=all, max top K is 50");
+    const wanted = q.filter?.doc_number?.$in ?? (q.filter?.doc_number?.$eq ? [q.filter.doc_number.$eq] : null);
+    if (q.filter && !wanted) return { matches: [] }; // filters answer on doc_number only
+    const pool = wanted ? docMembers.filter((d) => wanted.includes(d.metadata.doc_number)) : others;
+    return { matches: pool.slice(0, q.topK) };
+  } };
+  const c: any = { env: { VECTORIZE: platform }, query: "figure eccentricity test", rq: "eccentricity test", folded: "eccentricity test", vector: [0.1], u: null, filters: { doc_number: "134" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
   await dense.run(c);
-  assert.ok(queries.length >= 2); // the starvation re-query fired (the widen may add more)
-  assert.ok(queries.some((q: any) => q.topK > 50 && q.topK <= 100)); // the deep net ran, within the platform cap
+  const widened = queries.find((q) => q.filter);
+  assert.ok(widened, "the starvation re-query fired");
+  assert.deepEqual(widened.filter, { doc_number: { $in: ["134"] } });
+  assert.ok(widened.topK <= 50, "inside the platform's cap for a metadata-bearing query");
+  assert.ok(!queries.some((q) => q.returnMetadata === "all" && q.topK > 50), "no request over the cap");
   const inDoc = c.matches.filter((m: any) => m.metadata?.doc_number === "134");
   assert.ok(inDoc.length >= 2);
+});
+
+test("dense: a starving scope whose document yields nothing still widens with the unfiltered ranking", async () => {
+  const { dense } = await import("../workers/worker_public/src/stages/dense.ts");
+  const others = Array.from({ length: 12 }, (_, i) => ({ id: `other-${i}`, score: 0.9 - i / 100, metadata: { doc_number: "76" } }));
+  const env = { VECTORIZE: { query: async (vector: number[], q: any) => ({ matches: q.filter ? [] : others }) } };
+  const c: any = { env, query: "q", rq: "q", folded: "q", vector: [0.1], u: null, filters: { doc_number: "134" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
+  await dense.run(c);
+  assert.equal(c.matches.length, others.length, "the ask is answered from the unfiltered ranking rather than nothing");
+});
+
+test("dense: a rejected doc-filter re-query never breaks the ask", async () => {
+  const { dense } = await import("../workers/worker_public/src/stages/dense.ts");
+  const others = Array.from({ length: 12 }, (_, i) => ({ id: `other-${i}`, score: 0.9 - i / 100, metadata: { doc_number: "76" } }));
+  const env = { VECTORIZE: { query: async (vector: number[], q: any) => { if (q.filter) throw new Error("VECTORIZE transient"); return { matches: others }; } } };
+  const c: any = { env, query: "q", rq: "q", folded: "q", vector: [0.1], u: null, filters: { doc_number: "134" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
+  await dense.run(c);
+  assert.equal(c.matches.length, others.length);
+});
+
+test("dense: a scope that matches never asks for the document filter", async () => {
+  const { dense } = await import("../workers/worker_public/src/stages/dense.ts");
+  const own = Array.from({ length: 12 }, (_, i) => ({ id: `own-${i}`, score: 0.9 - i / 100, metadata: { doc_number: "134" } }));
+  const queries: any[] = [];
+  const env = { VECTORIZE: { query: async (vector: number[], q: any) => { queries.push(q); return { matches: own }; } } };
+  const c: any = { env, query: "q", rq: "q", folded: "q", vector: [0.1], u: null, filters: { doc_number: "134" }, matches: [], hits: [], finalHits: [], opts: {}, lane: {} };
+  await dense.run(c);
+  assert.equal(queries.length, 1, "zero behavior when the scope matches");
+  assert.equal(queries[0].filter, undefined);
+  assert.deepEqual(c.matches.map((m: any) => m.id), own.map((m) => m.id));
 });

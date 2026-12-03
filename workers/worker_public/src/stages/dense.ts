@@ -3,18 +3,19 @@
 // query, no filter — bit-for-bit same candidates, one serial round-trip
 // saved), the doc/edition-filtered query with its guessed-pin drop and
 // sparse-filter widen, and the plain unfiltered query.
-import { LIMITS, THRESHOLDS } from "../config.ts";
-import { matchesDocScope } from "../context.ts";
+import { LIMITS } from "../config.ts";
+import { docScopeFilter, matchesDocScope } from "../context.ts";
 import type { Stage } from "./types.ts";
 
 export const dense: Stage = {
   name: "dense",
   run: async (c) => {
     const { env, filters, vector, opts, rq, folded } = c;
-    // the index's metadata filtering is DEAD on this platform (measured
-    // 2026-10-05: filters return empty for values proven present), so
-    // the scope never rides the query — the matches filter IN CODE and
-    // the sparse widen still covers thin scopes
+    // The scope does not ride the first query: the platform's metadata
+    // filter answers only on the fields the index has indexed for it, so
+    // the unfiltered top-K is scoped in code, and the document's own
+    // nearest chunks come from the native filter only when that scope
+    // starves (below).
     const q: any = { topK: LIMITS.retrieveK, returnMetadata: "all" };
     const optimistic = opts.optimisticHits ?? [];
     const sameLane = rq === folded; // optimistic vector === this lane's vector
@@ -44,21 +45,23 @@ export const dense: Stage = {
       // the in-code starvation fallback (observed live: the R 134-2
       // figure question — the vector-level top-K held ZERO members of
       // the asked document, so the scope cut to nothing and the answer
-      // ran on other lanes' leftovers): re-query at a deep topK and
-      // scope in code — the NATIVE metadata filter is dead on this
-      // platform (measured 2026-10-05: filters return empty for values
-      // proven present), so the document's own nearest neighbors are
-      // reachable only through a wider net. Fires only when the scope
-      // starves to zero — zero behavior when the scope matches.
+      // ran on other lanes' leftovers). The document's own nearest
+      // chunks come from the platform's metadata filter on doc_number —
+      // a field this index has indexed for filtering. Until 2026-12-03
+      // the fallback re-queried at top K 100 with full metadata, over
+      // the platform's cap of 50 (40025), and was rejected every time
+      // it fired: the 0.2.188 gate lost R 111 the same way in all three
+      // golden runs. Fires only when the scope starves to zero — zero
+      // behavior when the scope matches.
       if (!matches.length) {
         try {
-          const wide: any = await env.VECTORIZE.query(vector, { ...q, topK: THRESHOLDS.denseStarveK });
-          matches = (wide.matches ?? []).filter((m: any) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
-          console.log("dense scope starvation → deep re-query:", matches.length, "doc members in the top", THRESHOLDS.denseStarveK);
+          const own: any = await env.VECTORIZE.query(vector, { ...q, filter: docScopeFilter(filters.doc_number) });
+          matches = (own.matches ?? []).filter((m: any) => matchesDocScope(m.metadata ?? {}, filters.doc_number!));
+          console.log("dense scope starvation → native doc filter:", matches.length, "doc members");
         } catch (e) {
-          // the deep net must never break the ask: a rejected re-query
-          // (topK above the platform cap, a transient index error)
-          // degrades to the pre-fallback state — other lanes' leftovers
+          // the document's own net must never break the ask: a rejected
+          // re-query (a transient index error) degrades to the
+          // pre-fallback state — other lanes' leftovers
           console.log("dense scope starvation re-query failed:", String(e).slice(0, 120));
         }
       }

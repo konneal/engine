@@ -1,11 +1,11 @@
 import {
   embed,
   rerank
-} from "./chunk-TRKQWMA6.js";
+} from "./chunk-RYUQDLIS.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-CNJCCELQ.js";
+} from "./chunk-GJQT4IMD.js";
 import {
   DATASETS,
   LIMITS,
@@ -16,7 +16,7 @@ import {
   processExpansion,
   sha256Hex,
   today
-} from "./chunk-7ECHNQTP.js";
+} from "./chunk-22WB6IVC.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -21866,6 +21866,10 @@ function matchesDocScope(meta, scopeDocNumber) {
   const last = stem.split(/\s+/).pop()?.toLowerCase();
   return last === scopeDocNumber.toLowerCase();
 }
+function docScopeFilter(scopeDocNumber) {
+  const base = scopeDocNumber.split("-")[0];
+  return { doc_number: { $in: base === scopeDocNumber ? [scopeDocNumber] : [scopeDocNumber, base] } };
+}
 async function resolveDocScope(env, ctx) {
   if (!ctx.doc) return null;
   const parsed = parseDocRef(ctx.doc, ctx.edition);
@@ -22168,9 +22172,9 @@ var dense = {
       console.log("dense scope (in code):", before, "\u2192", matches.length, "in doc", filters.doc_number, filters.edition ? `@${filters.edition}` : "");
       if (!matches.length) {
         try {
-          const wide = await env.VECTORIZE.query(vector, { ...q, topK: THRESHOLDS.denseStarveK });
-          matches = (wide.matches ?? []).filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
-          console.log("dense scope starvation \u2192 deep re-query:", matches.length, "doc members in the top", THRESHOLDS.denseStarveK);
+          const own = await env.VECTORIZE.query(vector, { ...q, filter: docScopeFilter(filters.doc_number) });
+          matches = (own.matches ?? []).filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
+          console.log("dense scope starvation \u2192 native doc filter:", matches.length, "doc members");
         } catch (e) {
           console.log("dense scope starvation re-query failed:", String(e).slice(0, 120));
         }

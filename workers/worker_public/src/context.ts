@@ -190,6 +190,19 @@ export function matchesDocScope(
   return last === scopeDocNumber.toLowerCase();
 }
 
+/** The platform-side form of a doc scope. Vectorize filters return
+ *  results only for the fields the index has indexed for filtering — on
+ *  this index doc_number, edition, language and doctype; a filter on
+ *  doc_id, clause_anchor or docidentifier returns nothing, and `$and` /
+ *  `$or` arrays are rejected (measured 2026-12-03 on the production
+ *  index). The scope's number is asked for as written and, for a part,
+ *  as its family's base too: the index stores "60" on family grain and
+ *  "60-1" on some planes. */
+export function docScopeFilter(scopeDocNumber: string): { doc_number: { $in: string[] } } {
+  const base = scopeDocNumber.split("-")[0];
+  return { doc_number: { $in: base === scopeDocNumber ? [scopeDocNumber] : [scopeDocNumber, base] } };
+}
+
 export async function resolveDocScope(env: any, ctx: DeclaredContext): Promise<DocScope | null> {
   if (!ctx.doc) return null;
   const parsed = parseDocRef(ctx.doc, ctx.edition);
