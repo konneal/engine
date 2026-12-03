@@ -45,13 +45,26 @@ export async function rerank(
   query: string,
   texts: string[],
 ): Promise<number[] | null> {
-  // verified REST shape first: contexts are [{text}] objects; the binding
-  // may instead want plain strings — try both, then the legacy names
-  // the adapter's shape probing handles provider variants; two
-  // attempts cover transient capacity errors
+  // Workers AI bge-reranker-base rejects the whole batch (400 / 5006) when any
+  // context has text length < 1; score only non-empty candidates and leave
+  // empty slots NaN so one empty vector never poisons the pool.
+  const idx: number[] = [];
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (typeof texts[i] === "string" && texts[i].trim().length > 0) {
+      idx.push(i);
+      nonEmpty.push(texts[i]);
+    }
+  }
+  if (!nonEmpty.length) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const scores = await ai.rerank(model, query, texts);
-    if (scores && scores.some((s) => Number.isFinite(s))) return scores;
+    const scores = await ai.rerank(model, query, nonEmpty);
+    if (scores && scores.some((s) => Number.isFinite(s))) {
+      if (idx.length === texts.length) return scores;
+      const out = new Array<number>(texts.length).fill(NaN);
+      idx.forEach((orig, k) => { out[orig] = scores[k]; });
+      return out;
+    }
   }
   console.error("rerank failed, using vector order");
   return null;

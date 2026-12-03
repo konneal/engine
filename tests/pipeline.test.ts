@@ -413,3 +413,40 @@ test("dense: a scope that matches never asks for the document filter", async () 
   assert.equal(queries[0].filter, undefined);
   assert.deepEqual(c.matches.map((m: any) => m.id), own.map((m) => m.id));
 });
+
+test("rerank + editionSteer: an empty-text cert vector does not poison bge-reranker-base or edition spread", async () => {
+  const { rerankStage } = await import("../workers/worker_public/src/stages/rerank.ts");
+  const strictAi = {
+    run: async (_m: string, body: any) => {
+      for (let i = 0; i < (body?.contexts?.length ?? 0); i++) {
+        const t = typeof body.contexts[i] === "string" ? body.contexts[i] : body.contexts[i]?.text;
+        if (!t || !t.trim()) throw new Error(`AiError: Bad input: Length of '/contexts/${i}/text' must be >= 1 not met (code 5006)`);
+      }
+      return { data: body.contexts.map((c: any) => (String(c.text).includes("E2") ? 0.95 : 0.2)) };
+    },
+  };
+  const c: any = {
+    env: { AI: strictAi },
+    query: "MPE for E2 weights in R 111",
+    rq: "MPE for E2 weights in R 111",
+    folded: "MPE for E2 weights in R 111",
+    vector: [0.1],
+    u: null,
+    filters: { doc_number: "111" },
+    filter: { doc_number: "111" },
+    matches: [],
+    hits: [
+      { id: "cert:R111/2004", score: 0.72, metadata: { doc_number: "111", docidentifier: "R111/2004", doctype: "certificate", edition: "2025", language: "en", clause_anchor: "" }, text: "" },
+      { id: "r148-lex", score: 0.48, metadata: { doc_number: "148", docidentifier: "OIML R 148", doctype: "R", edition: "2020", language: "en", clause_anchor: "5" }, text: "other instrument errors" },
+      { id: "r111-e2", score: 0.65, metadata: { doc_number: "111", docidentifier: "OIML R 111-1", doctype: "R", edition: "2004", language: "en", clause_anchor: "5.3" }, text: "Table 1 MPE for class E2 weights" },
+    ],
+    finalHits: [],
+    lexicalHits: [],
+    opts: {},
+    lane: {},
+  };
+  await runStages([rerankStage, editionSteer], c);
+  assert.equal(c.hits[0].id, "r111-e2");
+  assert.equal(c.hits[c.hits.length - 1].id, "cert:R111/2004");
+  for (const h of c.hits) assert.ok(Number.isFinite(h.rerank_score), `non-finite rerank_score on ${h.id}: ${h.rerank_score}`);
+});

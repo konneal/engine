@@ -39,7 +39,7 @@ export const glossary: Stage = {
           definition: String(m.metadata?.chunk_text ?? "").split(" — ").slice(1).join(" — ").slice(0, 300),
           docidentifier: String(m.metadata?.docidentifier ?? ""),
           doc_number: String(m.metadata?.doc_number ?? ""),
-          score: rs ? rs[i] : m.score,
+          score: rs && Number.isFinite(rs[i]) ? rs[i] : m.score,
         }))
         .filter((x: any) => x.term && x.definition);
     })();

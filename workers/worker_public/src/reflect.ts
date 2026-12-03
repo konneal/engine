@@ -5,6 +5,7 @@
 
 // The prompt is data (prompts/reflect.md), bundled as text.
 import reflectPrompt from "../prompts/reflect.md";
+import { generationSampling } from "./config";
 
 export interface ReflectionResult {
   grounded: boolean;
@@ -17,12 +18,16 @@ export async function reflect(
   question: string,
   answer: string,
   passages: string[],
+  notes?: string,
 ): Promise<ReflectionResult | null> {
   if (!answer || !passages.length) return null;
+  // 900 chars per passage clears the ~250-char contextual-enrichment prefix
+  // so the critic sees the actual clause text alongside the authoritative notes.
   const ctx = passages
     .slice(0, 8)
-    .map((p, i) => `[${i + 1}] ${p.replace(/\s+/g, " ").slice(0, 300)}`)
+    .map((p, i) => `[${i + 1}] ${p.replace(/\s+/g, " ").slice(0, 900)}`)
     .join("\n");
+  const noteBlock = notes?.trim() ? `\n\nAuthoritative notes:\n${notes.trim().slice(0, 1500)}` : "";
 
   const timeout = new Promise<null>((r) => setTimeout(() => r(null), 6000));
   const call = (async () => {
@@ -34,16 +39,12 @@ export async function reflect(
         },
         {
           role: "user",
-          content: `Question: ${question}\n\nAnswer:\n${answer.slice(0, 1500)}\n\nPassages:\n${ctx}`,
+          content: `Question: ${question}\n\nAnswer:\n${answer.slice(0, 1500)}\n\nPassages:\n${ctx}${noteBlock}`,
         },
       ],
-      // reasoning shares this budget — starved budgets silently disable
-      // the reflection layer (null = no retry ever fires); DeepSeek-V4
-      // card: keep reasoning on with headroom + temp 1.0 / top_p 1.0
       max_tokens: 3072,
       reasoning_effort: "low",
-      temperature: 1.0,
-      top_p: 1.0,
+      ...generationSampling(model),
     });
     const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
     const m = (text ?? "").match(/\{[\s\S]*\}/);

@@ -26,7 +26,11 @@ export const rerankStage: Stage = {
     const scores = await rerank(portModelRunner(c.env), MODELS.rerank, c.query, c.hits.map((h) => h.text));
     console.log("stage: rerank", Date.now() - tRerank, "ms over", c.hits.length, "candidates");
     if (scores) {
-      c.hits.forEach((h, i) => (h.rerank_score = scores[i]));
+      const finite = scores.filter((s) => Number.isFinite(s));
+      const minFinite = finite.length ? Math.min(...finite) : 0;
+      const span = finite.length ? Math.max(...finite) - minFinite : 0;
+      const floor = minFinite - Math.max(0.01, span);
+      c.hits.forEach((h, i) => (h.rerank_score = Number.isFinite(scores[i]) ? scores[i] : floor));
       c.hits.sort((a, b) => (b.rerank_score ?? -Infinity) - (a.rerank_score ?? -Infinity));
       if (c.filter?.doc_number) {
         // pin the scoped doc's OWN front matter: the synthetic family
@@ -38,7 +42,7 @@ export const rerankStage: Stage = {
         const families = c.hits.filter((h) => h.metadata.clause_anchor === "family" && String(h.metadata.doc_number ?? "").split("-")[0] === String(c.filter!.doc_number).split("-")[0]);
         const own = families.length
           ? families
-          : c.hits.filter((h) => String(h.metadata.doc_number ?? "") === String(c.filter!.doc_number).split("-")[0] && /^(overview|)$/i.test(String(h.metadata.clause_anchor ?? "")));
+          : c.hits.filter((h) => h.text.trim().length > 0 && h.metadata.doctype !== "certificate" && String(h.metadata.doc_number ?? "") === String(c.filter!.doc_number).split("-")[0] && /^(overview|)$/i.test(String(h.metadata.clause_anchor ?? "")));
         if (own.length) {
           const ownIds = new Set(own.map((h) => h.id));
           c.hits = [...own, ...c.hits.filter((h) => !ownIds.has(h.id))];
