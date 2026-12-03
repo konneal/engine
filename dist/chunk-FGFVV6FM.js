@@ -1,11 +1,11 @@
 import {
   embed,
   rerank
-} from "./chunk-L32WSANI.js";
+} from "./chunk-WLVA2IWL.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-NHYYMRZC.js";
+} from "./chunk-CNJCCELQ.js";
 import {
   DATASETS,
   LIMITS,
@@ -16,7 +16,7 @@ import {
   processExpansion,
   sha256Hex,
   today
-} from "./chunk-4AP763GX.js";
+} from "./chunk-7ECHNQTP.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -21930,6 +21930,7 @@ function syntheticUnderstanding(scope) {
     edition: scope.edition ?? null,
     language: null,
     process_intent: false,
+    doc_overview: false,
     term: null,
     defined_terms: [],
     standalone_query: "",
@@ -24790,6 +24791,7 @@ function extractJson(text) {
       edition: typeof raw.edition === "string" && /^\d{4}$/.test(raw.edition) ? raw.edition : null,
       language: typeof raw.language === "string" && /^[a-z]{2}$/.test(raw.language) ? raw.language : null,
       process_intent: raw.process_intent === true,
+      doc_overview: raw.doc_overview === true,
       term: typeof raw.term === "string" && raw.term.trim() ? raw.term.trim().slice(0, 60) : null,
       defined_terms: Array.isArray(raw.defined_terms) ? raw.defined_terms.filter((t) => typeof t === "string" && t.trim()).map((t) => t.trim().slice(0, 60)).slice(0, 4) : [],
       standalone_query: typeof raw.standalone_query === "string" && raw.standalone_query.trim() ? raw.standalone_query.trim().slice(0, 400) : "",
@@ -24808,12 +24810,13 @@ function extractJson(text) {
 // workers/worker_public/prompts/understanding.md
 var understanding_default = `You normalize a user question for a retrieval system over {{CORPUS_KIND_PLURAL}} (English corpus).
 Reply with ONLY a JSON object, no prose, no markdown fence:
-{"intent": "knowledge", "docidentifier": "{{DOCID_EXAMPLE}}" | null, "docnumber": "76" | null, "edition": "2021" | null, "language": "en" | null, "process_intent": true | false, "term": "accuracy class" | null, "defined_terms": [], "standalone_query": "...", "complexity": "simple", "query_variants": [], "sub_queries": [], "hypothetical_answer": "...", "follow_ups": []}
+{"intent": "knowledge", "docidentifier": "{{DOCID_EXAMPLE}}" | null, "docnumber": "76" | null, "edition": "2021" | null, "language": "en" | null, "process_intent": true | false, "doc_overview": true | false, "term": "accuracy class" | null, "defined_terms": [], "standalone_query": "...", "complexity": "simple", "query_variants": [], "sub_queries": [], "hypothetical_answer": "...", "follow_ups": []}
 Rules:
 - intent: "conversational" ONLY when the latest message is about the assistant or this service itself (who you are, which model you are, what you can do, how you work) or is a pure social nicety (greeting, thanks, farewell, small talk) \u2014 e.g. "hi!", "who are you?", "what can you do?", "merci !", "was kannst du?". ANY question about a subject \u2014 legal metrology, other technical fields, cooking, sports, current events, ANYTHING \u2014 is "knowledge", even when the corpus cannot answer it; do NOT use "conversational" to mean off-topic.
 - docidentifier: the publication the user names, in any spelling ({{SPELLING_EXAMPLES}}, "the nonautomatic weighing instruments recommendation" \u2192 resolve to the {{PUBLISHER_NAME}} identifier you can infer; include the part ("-1", "-2") only when clearly meant). docnumber is the base number without part.
 - edition: only when the user pins a year.
 - language: only when the user asks for a specific answer language; otherwise null (the corpus is English; answering in the user's language is handled elsewhere).
+- doc_overview: true ONLY when the question asks what the NAMED publication is or covers as a whole \u2014 an overview, purpose, scope or summary of the document itself ("what is R 60", "describe OIML D 11", "give me an overview of R 76-1") \u2014 and docidentifier is set. false for anything inside it (a requirement, value, term, test, table or citation question: "what is the MPE in R 76-1" \u2192 false), and false when no publication is named.
 - citation questions ("what does X cite/reference/list?", "which standards does X reference?"): ALWAYS include a query variant that names the document's bibliography or normative-references section explicitly, WITHOUT edition scoping (e.g. for "What ISO standards does R 60 cite?" generate BOTH "R 60 bibliography normative references" AND "R 60 2017 bibliography ISO IEC") \u2014 bibliographies embed differently than the query's phrasing, and prior editions may carry references the current edition dropped; set edition to null for these queries so retrieval covers the whole family.
 - process_intent: true when the question is about the GOVERNING SYSTEM around publications rather than a publication's own technical content \u2014 HOW to get certified/apply/comply, OR which framework/vocabulary/{{PROCESS_VOCAB}}. Naming a Recommendation (e.g. "R 60") inside such a question does NOT make it a technical-content question: leave process_intent true and still emit docnumber when named, but the retrieval path must NOT seal to that document alone.
 - term: the defined term when the question asks what something is ("what is an accuracy class" \u2192 "accuracy class"); otherwise null.
@@ -24993,6 +24996,7 @@ export {
   machineOffers,
   parseContext,
   namedDocumentIn,
+  matchesDocScope,
   resolveDocScope,
   appliedContext,
   parseAppliedContext,

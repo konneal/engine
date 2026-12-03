@@ -10,7 +10,7 @@ export declare const MODELS: {
     readonly decisionsModel: "@cf/cloudflare/clef";
     readonly understand: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
     readonly acts: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
-    readonly fallback: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+    readonly fallback: "@cf/zai-org/glm-5.3";
     readonly grader: "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
     readonly enrich: "@cf/zai-org/glm-5.3";
     readonly listwise: "@cf/zai-org/glm-4.7-flash";

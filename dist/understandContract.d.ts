@@ -9,6 +9,9 @@ export interface QueryUnderstanding {
     language?: string | null;
     /** the question is about a process around publications (certify, apply…) */
     process_intent: boolean;
+    /** the question asks what the NAMED publication is or covers as a whole
+     *  (an overview of the document), not something inside it */
+    doc_overview: boolean;
     /** definition-style question whose subject is `term` */
     term: string | null;
     /** corpus-terminology mapping of everyday wording (drift→creep) */

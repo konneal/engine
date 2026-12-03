@@ -33,7 +33,7 @@ import {
   tableRetyped,
   toolNote,
   verdictNote
-} from "./chunk-VT5ZHCOC.js";
+} from "./chunk-XSUPQB2L.js";
 import {
   NO_CONTEXT,
   STAGE_NAMES,
@@ -57,6 +57,7 @@ import {
   liveDataConfig,
   liveTokenFor,
   machineOffers,
+  matchesDocScope,
   namedDocumentIn,
   opCfg,
   opTokenMember,
@@ -76,18 +77,18 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-SLYQ6L52.js";
+} from "./chunk-FGFVV6FM.js";
 import {
   embed,
   generateOnce
-} from "./chunk-L32WSANI.js";
+} from "./chunk-WLVA2IWL.js";
 import {
   corsHeaders,
   err,
   json,
   readJson,
   validateQuery
-} from "./chunk-NHYYMRZC.js";
+} from "./chunk-CNJCCELQ.js";
 import {
   cacheableAnswer,
   canonicalRefusal,
@@ -100,7 +101,7 @@ import {
   requestSalt,
   resolveRequestScope,
   standardKeysFrom
-} from "./chunk-4BQA7PJ3.js";
+} from "./chunk-HIZQMZWD.js";
 import {
   ESCALATION_DAILY_DEFAULT,
   LIMITS,
@@ -113,7 +114,7 @@ import {
   requestEffort,
   roleModel,
   sha256Hex
-} from "./chunk-4AP763GX.js";
+} from "./chunk-7ECHNQTP.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -448,6 +449,38 @@ function checkQuoteAnchors(answer, passages) {
   return { total, violations };
 }
 var ANCHOR_CORRECTION_NOTE = "Correction notice: your draft quoted text that does not appear verbatim in the provided passages. Rewrite the answer \u2014 every quoted phrase must be an exact copy from a passage, or cite the clause without quoting.";
+
+// workers/worker_public/src/docOverview.ts
+function identKey(docidentifier) {
+  const m = String(docidentifier ?? "").replace(/\s*\([A-Z]\)\s*$/, "").replace(/:\d+$/, "").match(/([A-Z])\s*-?\s*(\d+(?:-[A-Za-z0-9]+)?)\s*$/i);
+  return m ? `${m[1].toLowerCase()} ${m[2].toLowerCase()}` : null;
+}
+var baseOf = (key) => key.split(" ")[1].split("-")[0];
+function isNamedDocumentPassage(meta, docNumber, docidentifier) {
+  const named = identKey(docidentifier);
+  const own = identKey(meta.docidentifier);
+  if (!named || !own) return matchesDocScope(meta, named?.split(" ")[1] ?? docNumber);
+  const [namedType, namedNum] = named.split(" ");
+  const [ownType, ownNum] = own.split(" ");
+  if (namedType !== ownType) return false;
+  return namedNum.includes("-") ? ownNum === namedNum : baseOf(named) === baseOf(own);
+}
+function inScopePassages(used, docNumber, docidentifier) {
+  let n = 0;
+  for (const h of used) if (h.metadata && isNamedDocumentPassage(h.metadata, docNumber, docidentifier)) n += 1;
+  return n;
+}
+function docOverviewRefusal(args) {
+  const { answer, refusal: refusal3, understanding, used } = args;
+  if (!understanding?.doc_overview) return false;
+  const docNumber = understanding.doc_number;
+  if (!docNumber) return false;
+  return answer.includes(refusal3) && inScopePassages(used, docNumber, understanding.docidentifier) > 0;
+}
+function docOverviewInstruction(docidentifier) {
+  const doc = docidentifier.trim();
+  return `The passages above include ${doc}'s own text, and the question asks what ${doc} is. Answer it from those passages \u2014 what the publication is, what it specifies or covers \u2014 citing a passage for each claim. Only say the information is missing if none of the ${doc} passages describes the publication.`;
+}
 
 // workers/worker_public/src/completion.ts
 async function completeTables(db, answer, used) {
@@ -3324,6 +3357,31 @@ ${doc.text}` }
             }
           }
         }
+        if (!escalateAnswer && docOverviewRefusal({ answer: full, refusal: refusalAnswer(), understanding, used: usedHits })) {
+          console.log("blind-answer(doc, stream): the named document's passages were in the prompt but the answer refused \u2014 regenerating once");
+          streamRestarts += 1;
+          mark("Re-answering from the document's passages");
+          send({ type: "retry" });
+          const regen = await generateStream(env, model, [
+            ...messages.slice(0, -1),
+            { role: "user", content: docOverviewInstruction(understanding.docidentifier ?? understanding.doc_number) },
+            messages[messages.length - 1]
+          ], routeEffort(routed.route));
+          if (regen) {
+            let replaced = false;
+            try {
+              for await (const tok of sseTokens(regen)) {
+                if (!replaced) {
+                  full = "";
+                  replaced = true;
+                }
+                full += tok;
+                send({ type: "token", v: tok });
+              }
+            } catch {
+            }
+          }
+        }
         if (escalateAnswer && escalatedDoc && !full.includes(refusalAnswer())) {
           const verdict = verifyAnchors(full, escalatedDoc.clauses);
           if (!verdict.ok) {
@@ -3480,6 +3538,22 @@ ${doc.text}` }
     if (answer) answer = canonicalRefusal(answer, refusalScope(answerCites(answer)));
     if (answer) answer = scrubToolLines(answer);
     if (answer) answer = exciseMisplacedPin(answer, answerCites(answer));
+    if (answer && !escalateAnswer && docOverviewRefusal({ answer, refusal: refusalAnswer(), understanding, used: usedHits })) {
+      console.log("blind-answer(doc): the named document's passages were in the prompt but the answer refused \u2014 regenerating once");
+      generateRetries += 1;
+      const regen = await generateOnce(env, model, [
+        ...messages.slice(0, -1),
+        { role: "user", content: docOverviewInstruction(understanding.docidentifier ?? understanding.doc_number) },
+        messages[messages.length - 1]
+      ], routeEffort(routed.route));
+      if (regen) {
+        const grounded = exciseMisplacedPin(canonicalRefusal(scrubToolLines(regen), refusalScope(answerCites(regen))), answerCites(regen));
+        if (!grounded.includes(refusalAnswer())) {
+          answer = grounded;
+          console.log("blind-answer(doc): regeneration grounded");
+        }
+      }
+    }
     stageTiming.generate = Date.now() - tGen;
     let used = usedHits;
     if (answer && !answer.includes(refusalAnswer())) {
