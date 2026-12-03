@@ -22164,25 +22164,28 @@ var dense = {
     }
     if (filters?.doc_number) {
       const allMatches = (await env.VECTORIZE.query(vector, q)).matches ?? [];
-      let matches = allMatches;
-      const before = matches.length;
-      matches = matches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
-      if (filters.edition) matches = matches.filter((m) => !m.metadata?.edition || String(m.metadata.edition) === filters.edition);
-      console.log("dense scope (in code):", before, "\u2192", matches.length, "in doc", filters.doc_number, filters.edition ? `@${filters.edition}` : "");
-      if (!matches.length) {
+      const before = allMatches.length;
+      let docMatches = allMatches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
+      if (docMatches.length < LIMITS.rerankKeep) {
         try {
           const own = await env.VECTORIZE.query(vector, { ...q, filter: docScopeFilter(filters.doc_number) });
-          matches = (own.matches ?? []).filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
-          console.log("dense scope starvation \u2192 native doc filter:", matches.length, "doc members");
+          const ownMatches = (own.matches ?? []).filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
+          const seen = new Set(docMatches.map((m) => m.id));
+          const added = ownMatches.filter((m) => !seen.has(m.id));
+          if (added.length) {
+            docMatches = [...docMatches, ...added];
+            console.log("dense scope sparse \u2192 native doc filter:", docMatches.length, "doc members");
+          }
         } catch (e) {
           console.log("dense scope starvation re-query failed:", String(e).slice(0, 120));
         }
       }
+      let matches = filters.edition ? docMatches.filter((m) => !m.metadata?.edition || String(m.metadata.edition) === filters.edition) : docMatches;
+      console.log("dense scope (in code):", before, "\u2192", matches.length, "in doc", filters.doc_number, filters.edition ? `@${filters.edition}` : "");
       if (filters && filters.edition && matches.length < 3) {
-        const docOnly = allMatches.filter((m) => matchesDocScope(m.metadata ?? {}, filters.doc_number));
-        if (docOnly.length > matches.length) {
-          console.log("edition pin dropped:", filters.doc_number, "@", filters.edition, "\u2192", docOnly.length, "doc-scoped hits (edition not in corpus)");
-          matches = docOnly;
+        if (docMatches.length > matches.length) {
+          console.log("edition pin dropped:", filters.doc_number, "@", filters.edition, "\u2192", docMatches.length, "doc-scoped hits (edition not in corpus)");
+          matches = docMatches;
           filters.edition = void 0;
         }
       }
