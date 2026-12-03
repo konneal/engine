@@ -49,13 +49,8 @@ export async function understandQuery(
   // each attempt issues a FRESH call — re-racing a timed-out promise would
   // retry nothing. Generous first attempt: reasoning + the full JSON must
   // fit inside the timeout or understanding silently degrades to vanilla
-  // retrieval (which refuses conversational turns). The budgets follow the
-  // model's measured latency: deepseek-v4.1-flash takes ~8 s on this prompt
-  // (about a thousand reasoning tokens at effort low), so the old 10 s / 5 s
-  // gave up on the slow tail and dropped document steering on the same
-  // questions every time (2026-12-03 gate: identical retrieval misses run
-  // after run).
-  const ATTEMPT_TIMEOUTS = [20000, 10000];
+  // retrieval (which refuses conversational turns).
+  const ATTEMPT_TIMEOUTS = [10000, 5000];
   for (let attempt = 0; attempt < ATTEMPT_TIMEOUTS.length; attempt++) {
     const call = (async () => {
       const res = await ai.run({ model, messages: (body as any).messages, effort: (body as any).reasoning_effort, maxTokens: (body as any).max_tokens, temperature: (body as any).temperature, topP: (body as any).top_p, topK: (body as any).top_k });
