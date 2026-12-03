@@ -9,19 +9,19 @@ jobs:
   worker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: dist freshness (committed build output must match source)
         run: |
           npm install --silent
           npm run build >/dev/null 2>&1
           git diff --exit-code dist || (echo "dist/ is stale — rebuild and commit (npm run build)"; exit 1)
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       # the pubid-testsuite corpus (the codec's second expectation set —
       # living ground truth; a corpus change that breaks conformance
       # should fail here, that is the point)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: pubid/pubid-testsuite
           path: pubid-testsuite
@@ -41,7 +41,7 @@ jobs:
   ingest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The model plane's freshness gate (TODO.ai-platform/05): the index
       # derives from the smart repo's committed model-plane bundles — the
       # gate compares the pinned hashes against the checkout's current
@@ -51,7 +51,7 @@ jobs:
       # never a silent pass).
       - id: smart-checkout
         continue-on-error: true
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: oimlsmart/smart
           ref: v2
@@ -59,12 +59,12 @@ jobs:
           token: ${{ secrets.SMART_REPO_TOKEN || secrets.OIMLSMART_CI_PAT_TOKEN || github.token }}
       - if: steps.smart-checkout.outcome != 'success'
         run: 'echo "model-plane freshness: SKIP — the smart checkout needs SMART_REPO_TOKEN or OIMLSMART_CI_PAT_TOKEN declared; the gate binds once declared"'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - run: python -m pip install -r ingest/requirements.txt pytest ruff
       - run: python -m compileall -q ingest
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: pubid/pubid-testsuite
           path: pubid-testsuite

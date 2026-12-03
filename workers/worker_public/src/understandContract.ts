@@ -13,6 +13,9 @@ export interface QueryUnderstanding {
   language?: string | null;
   /** the question is about a process around publications (certify, apply…) */
   process_intent: boolean;
+  /** the question asks what the NAMED publication is or covers as a whole
+   *  (an overview of the document), not something inside it */
+  doc_overview: boolean;
   /** definition-style question whose subject is `term` */
   term: string | null;
   /** corpus-terminology mapping of everyday wording (drift→creep) */
@@ -44,6 +47,7 @@ export function extractJson(text: string): QueryUnderstanding | null {
       edition: typeof raw.edition === "string" && /^\d{4}$/.test(raw.edition) ? raw.edition : null,
       language: typeof raw.language === "string" && /^[a-z]{2}$/.test(raw.language) ? raw.language : null,
       process_intent: raw.process_intent === true,
+      doc_overview: raw.doc_overview === true,
       term: typeof raw.term === "string" && raw.term.trim() ? raw.term.trim().slice(0, 60) : null,
       defined_terms: Array.isArray(raw.defined_terms)
         ? raw.defined_terms.filter((t: unknown) => typeof t === "string" && (t as string).trim()).map((t: string) => t.trim().slice(0, 60)).slice(0, 4)

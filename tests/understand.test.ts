@@ -13,6 +13,7 @@ const FULL = JSON.stringify({
   edition: "2006",
   language: null,
   process_intent: false,
+  doc_overview: false,
   term: "creep",
   defined_terms: ["creep", "span stability"],
   standalone_query: "What is creep in a load cell?",
@@ -31,6 +32,7 @@ test("full valid JSON parses with every field", () => {
   assert.equal(u.edition, "2006");
   assert.equal(u.language, null);
   assert.equal(u.process_intent, false);
+  assert.equal(u.doc_overview, false);
   assert.equal(u.term, "creep");
   assert.deepEqual(u.defined_terms, ["creep", "span stability"]);
   assert.equal(u.standalone_query, "What is creep in a load cell?");
@@ -68,6 +70,17 @@ test("process_intent is true only when literally true", () => {
   assert.equal(extractJson(`{"process_intent":true}`)?.process_intent, true);
   assert.equal(extractJson(`{"process_intent":"true"}`)?.process_intent, false);
   assert.equal(extractJson(`{"process_intent":"yes"}`)?.process_intent, false);
+});
+
+test("doc_overview is true only when literally true — absent means no rescue", () => {
+  // the document lane's blind-answer guard keys off this flag: anything
+  // but an unqualified true must read false, or a missing key would turn
+  // every doc-scoped refusal into a regeneration
+  assert.equal(extractJson(`{"doc_overview":true}`)?.doc_overview, true);
+  assert.equal(extractJson(`{"doc_overview":"true"}`)?.doc_overview, false);
+  assert.equal(extractJson(`{"doc_overview":1}`)?.doc_overview, false);
+  assert.equal(extractJson(`{"doc_overview":false}`)?.doc_overview, false);
+  assert.equal(extractJson(`{"docidentifier":"ACME R 60"}`)?.doc_overview, false);
 });
 
 test("array fields: non-strings dropped, entries trimmed and capped", () => {

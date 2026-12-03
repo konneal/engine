@@ -146,6 +146,7 @@ export declare function syntheticUnderstanding(scope: DocScope): {
     edition: string | null;
     language: null;
     process_intent: boolean;
+    doc_overview: boolean;
     term: null;
     defined_terms: never[];
     standalone_query: string;

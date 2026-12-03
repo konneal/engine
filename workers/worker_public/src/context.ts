@@ -311,6 +311,7 @@ export function syntheticUnderstanding(scope: DocScope) {
     edition: scope.edition ?? null,
     language: null,
     process_intent: false,
+    doc_overview: false,
     term: null,
     defined_terms: [],
     standalone_query: "",

@@ -33,10 +33,13 @@ var MODELS = {
   // operations deployment points ACTS_MODEL at the stronger reasoning
   // tier; the floor is the understand lane
   acts: FLASH,
-  // generation fallback when the answer model is unavailable — the same
-  // model as the primary while it is the only live cheap option: the
-  // retry inside generateOnce is the only diversity this lane has
-  fallback: FLASH,
+  // generation fallback when the answer model is unavailable. A fallback
+  // has to be ANOTHER model — as the primary's own twin (0.2.188) it added
+  // nothing to the retry inside generateOnce. glm-5.3 is a different
+  // family and fast; its flagship price only applies on the rare path
+  // where the primary failed. Text-only: the call sites flatten image
+  // parts before handing messages to it.
+  fallback: "@cf/zai-org/glm-5.3",
   grader: FLASH,
   // CRAG grader + judges
   // contextual enrichment is the QUALITY-FIRST lane (one-time spend over

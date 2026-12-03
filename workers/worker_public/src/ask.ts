@@ -18,6 +18,7 @@ import { scoreFaithfulness } from "./faithfulness";
 import { entailmentVerdict } from "./entailment";
 import { checkQuoteAnchors, ANCHOR_CORRECTION_NOTE } from "./anchors";
 import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, refusalShaped } from "./refusal";
+import { docOverviewInstruction, docOverviewRefusal } from "./docOverview";
 import { contractV2, tableRetyped } from "./refs";
 import { completeTables, completeFigures } from "./completion";
 import { NO_CONTEXT, appliedContext, contextNote, namedDocumentIn, parseContext, resolveDocScope, syntheticUnderstanding } from "./context";
@@ -1820,6 +1821,36 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
               } catch { /* deliver what we have */ }
             }
           }
+          // the document lane's twin of the guard above (./docOverview):
+          // the question asks what the named document is and that
+          // document's own passages were in the prompt — one bounded
+          // regeneration; the tokens already sent are replaced through
+          // the retry sentinel, and a regeneration that yields nothing
+          // leaves the refusal in place rather than a blank answer
+          if (!escalateAnswer && docOverviewRefusal({ answer: full, refusal: refusalAnswer(), understanding, used: usedHits })) {
+            console.log("blind-answer(doc, stream): the named document's passages were in the prompt but the answer refused — regenerating once");
+            streamRestarts += 1;
+            mark("Re-answering from the document's passages");
+            send({ type: "retry" });
+            const regen = await generateStream(env, model, [
+              ...messages.slice(0, -1),
+              { role: "user", content: docOverviewInstruction(understanding!.docidentifier ?? understanding!.doc_number!) },
+              messages[messages.length - 1],
+            ], routeEffort(routed.route));
+            if (regen) {
+              let replaced = false;
+              try {
+                for await (const tok of sseTokens(regen)) {
+                  if (!replaced) {
+                    full = "";
+                    replaced = true;
+                  }
+                  full += tok;
+                  send({ type: "token", v: tok });
+                }
+              } catch { /* deliver what we have */ }
+            }
+          }
           // the misplaced-pin wall rides the streamed path too: a
           // CITED stream is not a refusal
           // the escalation's citation contract (TODO.sota/21): every
@@ -2032,6 +2063,30 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   // (measured on chip-scoped asks: correct cited answers carrying the
   // pin mid-text, read by users and graders as total refusals)
   if (answer) answer = exciseMisplacedPin(answer!, answerCites(answer!));
+  // the document lane's blind-answer guard (2026-12-03, ./docOverview):
+  // the question asks what the named document is, that document's own
+  // passages were in the prompt, and the answer is still the refusal —
+  // the refusal habit the register guard further down regenerates. One
+  // bounded regeneration here, BEFORE the contract checks, so the new
+  // answer passes through them like a first draft. A specific
+  // requirement the passages lack is not an overview question: its
+  // honest refusal stands. An escalation's refusal is its own verdict.
+  if (answer && !escalateAnswer && docOverviewRefusal({ answer: answer!, refusal: refusalAnswer(), understanding, used: usedHits })) {
+    console.log("blind-answer(doc): the named document's passages were in the prompt but the answer refused — regenerating once");
+    generateRetries += 1;
+    const regen = await generateOnce(env, model, [
+      ...messages.slice(0, -1),
+      { role: "user", content: docOverviewInstruction(understanding!.docidentifier ?? understanding!.doc_number!) },
+      messages[messages.length - 1],
+    ], routeEffort(routed.route));
+    if (regen) {
+      const grounded = exciseMisplacedPin(canonicalRefusal(scrubToolLines(regen), refusalScope(answerCites(regen))), answerCites(regen));
+      if (!grounded.includes(refusalAnswer())) {
+        answer = grounded;
+        console.log("blind-answer(doc): regeneration grounded");
+      }
+    }
+  }
   // the tool-narration leak (2026-10-14, the R 134-1 probe): the answer
   // model sometimes NARRATES the agent loop's call in prose — 'The
   // db.find tool returned, for the query "…": {…json…}' — instead of
