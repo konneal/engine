@@ -123,6 +123,19 @@ export declare function matchesDocScope(meta: {
     doc_number?: string;
     docidentifier?: string;
 }, scopeDocNumber: string): boolean;
+/** The platform-side form of a doc scope. Vectorize filters return
+ *  results only for the fields the index has indexed for filtering — on
+ *  this index doc_number, edition, language and doctype; a filter on
+ *  doc_id, clause_anchor or docidentifier returns nothing, and `$and` /
+ *  `$or` arrays are rejected (measured 2026-12-03 on the production
+ *  index). The scope's number is asked for as written and, for a part,
+ *  as its family's base too: the index stores "60" on family grain and
+ *  "60-1" on some planes. */
+export declare function docScopeFilter(scopeDocNumber: string): {
+    doc_number: {
+        $in: string[];
+    };
+};
 export declare function resolveDocScope(env: any, ctx: DeclaredContext): Promise<DocScope | null>;
 export declare function appliedContext(declared: DeclaredContext | null, scope: DocScope | null, note?: AppliedContext["note"], live?: LiveEcho): AppliedContext;
 /** Validate a context_applied object arriving from a client (the

@@ -56,7 +56,6 @@ export declare const THRESHOLDS: {
      *  not only the source rung. Fails open (a slow or unparseable check
      *  leaves the source-rung note unchanged). */
     readonly compressShare: 0.6;
-    readonly denseStarveK: 100;
     readonly decisionsGateMin: 0.5;
     readonly decisionsMetBand: 0.8;
     readonly decisionsRefuteBand: 0.2;
