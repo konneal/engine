@@ -1452,7 +1452,7 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
     if (grade === "weak" && understanding?.docidentifier) {
       const broaden = `${understanding.standalone_query || q.query} ${understanding.docidentifier}`.trim();
       const tc = Date.now();
-      const second = await retrieve(env, q.query, { prev, understanding, queryOverride: broaden, federate, userDocs, datasetScope: narrowed ? corpora : null, standardKeys, sealScope: declaredScoped ? docScope : null, lexicalBoost, ...(routeSubset ? { stageSubset: routeSubset } : {}) });
+      const second = await retrieve(env, q.query, { prev, understanding, queryOverride: broaden, federate, userDocs, datasetScope: narrowed ? corpora : null, standardKeys, sealScope: declaredScoped ? docScope : null, lexicalBoost, licensedDocNumbers, ...(routeSubset ? { stageSubset: routeSubset } : {}) });
       const grade2 = await gradeRetrieval(env.AI, roleModel(env, "grader"), q.query, second.hits.map((h: Hit) => h.text));
       stageTiming.corrective = Date.now() - tc;
       if (grade2 === "good") retrieved = second; // corrective retry must be strictly better
@@ -1562,13 +1562,14 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   const passagePool = registerOwns
     ? [...opsHits, ...hits].filter((h) => !!(h.metadata as any).cert_holder)
     : [...opsHits, ...hits];
+  const baseNotes = [ops.note, processNote, eNote, regNote, memberDocNote, contextNote(declaredCtx, docScope), accountNote, modelNote, vocabNote, memNote, machineNote, conditionNote, aggregationNote, boundaryNote, licenseNote];
+  const promptNotes = [...baseNotes, ...(retrieved.notes ?? [])].filter(Boolean).join("\n") || undefined;
   const built = buildMessages(
     q.query,
     passagePool,
     q.lang,
     keptHistory,
-    // stage-extracted graph facts (GraphRAG) ride the same note channel
-    [ops.note, processNote, eNote, regNote, memberDocNote, contextNote(declaredCtx, docScope), accountNote, modelNote, vocabNote, memNote, machineNote, conditionNote, aggregationNote, boundaryNote, licenseNote, ...(retrieved.notes ?? [])].filter(Boolean).join("\n") || undefined,
+    promptNotes,
     summary,
     budget,
     ablate?.noCompress !== true,
@@ -2157,31 +2158,41 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   }
 
   // ── Self-RAG reflection loop ──
-  // The model critiques its own answer; if claims are ungrounded, retry
-  // retrieval with the missing-info hint (max one retry).
-  // Ref: selfrag.github.io; arXiv 2606.05658 bounded reflection
-  if (answer && !answer!.includes(refusalAnswer())) {
-    const reflection = await reflect(env.AI, MODELS.grader, q.query, answer!, hits.map((h: Hit) => h.text));
+  // Skipped when the answer drew on an assembled full document or the register
+  // lane (their evidence is not in the passage window). Retries forward the
+  // full retrieval scope and authoritative notes, and never replace an already-
+  // answered turn with a refusal.
+  if (answer && !escalateAnswer && !registerOwns && !answer!.includes(refusalAnswer())) {
+    const reflection = await reflect(env.AI, roleModel(env, "grader"), q.query, answer!, used.map((h: Hit) => h.text), promptNotes);
     console.log("reflection:", reflection ? (reflection!.grounded ? "grounded" : "ungrounded") : "null");
     if (reflection && !reflection!.grounded && reflection!.missing_info) {
-      // re-retrieve targeting what was missing — the declared context's
-      // hard seal binds the retry exactly as the first pass
-      // (TODO.ai-platform/02)
       const retryRetrieve = await retrieve(env, q.query, {
         prev,
         understanding: { ...understanding, standalone_query: `${understanding?.standalone_query || q.query} ${reflection!.missing_info}` } as any,
+        federate,
+        userDocs,
         sealScope: declaredScoped ? docScope : null,
         datasetScope: narrowed ? corpora : null,
         standardKeys,
+        lexicalBoost,
+        licensedDocNumbers,
         ...(routeSubset ? { stageSubset: routeSubset ?? undefined } : {}),
       });
       if (retryRetrieve.hits.length > 0) {
-        const { messages: retryMessages, usedHits: retryUsed } = buildMessages(q.query, retryRetrieve.hits, q.lang, keptHistory, undefined, summary, budget, ablate?.noCompress !== true);
+        const retryNotes = [...baseNotes, ...(retryRetrieve.notes ?? [])].filter(Boolean).join("\n") || undefined;
+        const { messages: retryMessages, usedHits: retryUsed } = buildMessages(q.query, retryRetrieve.hits, q.lang, keptHistory, retryNotes, summary, budget, ablate?.noCompress !== true);
         const retryAnswer = await generateOnce(env, model, retryMessages, routeEffort(routed.route));
-        // the answer now comes from the retry passages — citations must follow
         if (retryAnswer) {
-          answer = canonicalRefusal(retryAnswer!, refusalScope(answerCites(retryAnswer!)));
-          used = retryUsed;
+          const retryCanonical = exciseMisplacedPin(
+            canonicalRefusal(scrubToolLines(retryAnswer!), refusalScope(answerCites(retryAnswer!))),
+            answerCites(retryAnswer!),
+          );
+          if (!retryCanonical.includes(refusalAnswer())) {
+            answer = retryCanonical;
+            used = retryUsed;
+          } else {
+            console.log("reflection: retry refused — keeping initial answer");
+          }
         }
       }
     }

@@ -53,31 +53,33 @@ function rowMeta(r: any): ChunkMeta {
   };
 }
 
+// SQLite FTS5 bm25() returns negative scores (more negative = stronger match).
+// Map monotonically into [0, 0.5) so stronger lexical matches still outrank
+// weaker ones while staying strictly below dense cosine scores (~0.55–0.85)
+// if rerank falls back to score order.
+function lexicalScore(rank: unknown): number {
+  const bm25 = typeof rank === "number" && Number.isFinite(rank) ? rank : 0;
+  const strength = Math.abs(bm25);
+  return (0.5 * strength) / (1 + strength);
+}
+
 export function rowsToHits(rows: any[]): Hit[] {
-  return rows.map((r: any) => {
-    // rank is bm25 (lower better) → convert to positive score that RRF can ignore
-    // (RRF uses rank position, not score). score kept for logging only.
-    const bm25 = typeof r.rank === "number" ? r.rank : 0;
-    return {
-      id: String(r.id),
-      score: 1 / (1 + Math.max(0, bm25)),
-      metadata: rowMeta(r),
-      text: String(r.text ?? ""),
-    } satisfies Hit;
-  });
+  return rows.map((r: any) => ({
+    id: String(r.id),
+    score: lexicalScore(r.rank),
+    metadata: rowMeta(r),
+    text: String(r.text ?? ""),
+  } satisfies Hit));
 }
 
 /** Lexical matches for the lane merges: match-shaped, with the text
  *  riding the metadata (toHits reads chunk_text out of it). */
 function rowsToMatches(rows: any[]): { id: string; score: number; metadata: Record<string, unknown> }[] {
-  return rows.map((r: any) => {
-    const bm25 = typeof r.rank === "number" ? Math.max(0, r.rank) : 0;
-    return {
-      id: String(r.id),
-      score: 1 / (1 + bm25),
-      metadata: { ...rowMeta(r), chunk_text: String(r.text ?? "") },
-    };
-  });
+  return rows.map((r: any) => ({
+    id: String(r.id),
+    score: lexicalScore(r.rank),
+    metadata: { ...rowMeta(r), chunk_text: String(r.text ?? "") },
+  }));
 }
 
 /** Lexical ranking WITHIN a document set (the graph lanes' identity

@@ -33,7 +33,7 @@ import {
   tableRetyped,
   toolNote,
   verdictNote
-} from "./chunk-AFTXYQZX.js";
+} from "./chunk-ECNBEZGK.js";
 import {
   NO_CONTEXT,
   STAGE_NAMES,
@@ -77,13 +77,13 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-GEBSMUI2.js";
+} from "./chunk-PLIWGR5Q.js";
 import {
   CAPACITY_PAUSE_MS,
   embed,
   generateOnce,
   isCapacityError
-} from "./chunk-RYUQDLIS.js";
+} from "./chunk-AVNHVFEB.js";
 import {
   corsHeaders,
   err,
@@ -126,7 +126,7 @@ import {
   cfVectorIndex,
   portModelRunner,
   portStore
-} from "./chunk-YGQCVPX6.js";
+} from "./chunk-H6ZULBW2.js";
 
 // workers/worker_public/src/internal_gateway.ts
 async function retrieveInternal(service, auth, query) {
@@ -265,9 +265,13 @@ var summarize_default = "Summarize this conversation so a Q&A assistant can cont
 var reflect_default = 'You are a factuality critic. Given a question, an answer, and the passages the answer was based on, determine if every factual claim in the answer is directly supported by the passages. Reply with ONLY: {"grounded": true} or {"grounded": false, "missing_info": "what is missing"}\n';
 
 // workers/worker_public/src/reflect.ts
-async function reflect(ai, model, question, answer, passages) {
+async function reflect(ai, model, question, answer, passages, notes) {
   if (!answer || !passages.length) return null;
-  const ctx = passages.slice(0, 8).map((p, i) => `[${i + 1}] ${p.replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
+  const ctx = passages.slice(0, 8).map((p, i) => `[${i + 1}] ${p.replace(/\s+/g, " ").slice(0, 900)}`).join("\n");
+  const noteBlock = notes?.trim() ? `
+
+Authoritative notes:
+${notes.trim().slice(0, 1500)}` : "";
   const timeout = new Promise((r) => setTimeout(() => r(null), 6e3));
   const call = (async () => {
     const res = await ai.run(model, {
@@ -284,16 +288,12 @@ Answer:
 ${answer.slice(0, 1500)}
 
 Passages:
-${ctx}`
+${ctx}${noteBlock}`
         }
       ],
-      // reasoning shares this budget — starved budgets silently disable
-      // the reflection layer (null = no retry ever fires); DeepSeek-V4
-      // card: keep reasoning on with headroom + temp 1.0 / top_p 1.0
       max_tokens: 3072,
       reasoning_effort: "low",
-      temperature: 1,
-      top_p: 1
+      ...generationSampling(model)
     });
     const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
     const m = (text ?? "").match(/\{[\s\S]*\}/);
@@ -3116,7 +3116,7 @@ Answer account questions from these records ONLY: name the record when you use i
       if (grade === "weak" && understanding?.docidentifier) {
         const broaden = `${understanding.standalone_query || q2.query} ${understanding.docidentifier}`.trim();
         const tc = Date.now();
-        const second = await retrieve(env, q2.query, { prev, understanding, queryOverride: broaden, federate, userDocs, datasetScope: narrowed ? corpora : null, standardKeys, sealScope: declaredScoped ? docScope : null, lexicalBoost, ...routeSubset ? { stageSubset: routeSubset } : {} });
+        const second = await retrieve(env, q2.query, { prev, understanding, queryOverride: broaden, federate, userDocs, datasetScope: narrowed ? corpora : null, standardKeys, sealScope: declaredScoped ? docScope : null, lexicalBoost, licensedDocNumbers, ...routeSubset ? { stageSubset: routeSubset } : {} });
         const grade2 = await gradeRetrieval(env.AI, roleModel(env, "grader"), q2.query, second.hits.map((h) => h.text));
         stageTiming.corrective = Date.now() - tc;
         if (grade2 === "good") retrieved = second;
@@ -3182,13 +3182,14 @@ Answer account questions from these records ONLY: name the record when you use i
       text: `${m.anchor} \u2014 ${m.text}`
     }));
     const passagePool = registerOwns ? [...opsHits, ...hits].filter((h) => !!h.metadata.cert_holder) : [...opsHits, ...hits];
+    const baseNotes = [ops.note, processNote, eNote, regNote, memberDocNote, contextNote(declaredCtx, docScope), accountNote, modelNote, vocabNote, memNote, machineNote, conditionNote, aggregationNote, boundaryNote, licenseNote];
+    const promptNotes = [...baseNotes, ...retrieved.notes ?? []].filter(Boolean).join("\n") || void 0;
     const built = buildMessages(
       q2.query,
       passagePool,
       q2.lang,
       keptHistory,
-      // stage-extracted graph facts (GraphRAG) ride the same note channel
-      [ops.note, processNote, eNote, regNote, memberDocNote, contextNote(declaredCtx, docScope), accountNote, modelNote, vocabNote, memNote, machineNote, conditionNote, aggregationNote, boundaryNote, licenseNote, ...retrieved.notes ?? []].filter(Boolean).join("\n") || void 0,
+      promptNotes,
       summary,
       budget,
       ablate?.noCompress !== true
@@ -3594,24 +3595,37 @@ ${doc.text}` }
         }
       }
     }
-    if (answer && !answer.includes(refusalAnswer())) {
-      const reflection = await reflect(env.AI, MODELS.grader, q2.query, answer, hits.map((h) => h.text));
+    if (answer && !escalateAnswer && !registerOwns && !answer.includes(refusalAnswer())) {
+      const reflection = await reflect(env.AI, roleModel(env, "grader"), q2.query, answer, used.map((h) => h.text), promptNotes);
       console.log("reflection:", reflection ? reflection.grounded ? "grounded" : "ungrounded" : "null");
       if (reflection && !reflection.grounded && reflection.missing_info) {
         const retryRetrieve = await retrieve(env, q2.query, {
           prev,
           understanding: { ...understanding, standalone_query: `${understanding?.standalone_query || q2.query} ${reflection.missing_info}` },
+          federate,
+          userDocs,
           sealScope: declaredScoped ? docScope : null,
           datasetScope: narrowed ? corpora : null,
           standardKeys,
+          lexicalBoost,
+          licensedDocNumbers,
           ...routeSubset ? { stageSubset: routeSubset ?? void 0 } : {}
         });
         if (retryRetrieve.hits.length > 0) {
-          const { messages: retryMessages, usedHits: retryUsed } = buildMessages(q2.query, retryRetrieve.hits, q2.lang, keptHistory, void 0, summary, budget, ablate?.noCompress !== true);
+          const retryNotes = [...baseNotes, ...retryRetrieve.notes ?? []].filter(Boolean).join("\n") || void 0;
+          const { messages: retryMessages, usedHits: retryUsed } = buildMessages(q2.query, retryRetrieve.hits, q2.lang, keptHistory, retryNotes, summary, budget, ablate?.noCompress !== true);
           const retryAnswer = await generateOnce(env, model, retryMessages, routeEffort(routed.route));
           if (retryAnswer) {
-            answer = canonicalRefusal(retryAnswer, refusalScope(answerCites(retryAnswer)));
-            used = retryUsed;
+            const retryCanonical = exciseMisplacedPin(
+              canonicalRefusal(scrubToolLines(retryAnswer), refusalScope(answerCites(retryAnswer))),
+              answerCites(retryAnswer)
+            );
+            if (!retryCanonical.includes(refusalAnswer())) {
+              answer = retryCanonical;
+              used = retryUsed;
+            } else {
+              console.log("reflection: retry refused \u2014 keeping initial answer");
+            }
           }
         }
       }

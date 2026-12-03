@@ -25,9 +25,25 @@ function isCapacityError(e) {
 }
 var CAPACITY_PAUSE_MS = 15e3;
 async function rerank(ai, model, query, texts) {
+  const idx = [];
+  const nonEmpty = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (typeof texts[i] === "string" && texts[i].trim().length > 0) {
+      idx.push(i);
+      nonEmpty.push(texts[i]);
+    }
+  }
+  if (!nonEmpty.length) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const scores = await ai.rerank(model, query, texts);
-    if (scores && scores.some((s) => Number.isFinite(s))) return scores;
+    const scores = await ai.rerank(model, query, nonEmpty);
+    if (scores && scores.some((s) => Number.isFinite(s))) {
+      if (idx.length === texts.length) return scores;
+      const out = new Array(texts.length).fill(NaN);
+      idx.forEach((orig, k) => {
+        out[orig] = scores[k];
+      });
+      return out;
+    }
   }
   console.error("rerank failed, using vector order");
   return null;

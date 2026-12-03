@@ -9,16 +9,16 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-EN3ZO4CJ.js";
+} from "../../chunk-VC3LKMHG.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
   bindModelNode,
   modelGroundingBlock
-} from "../../chunk-AFTXYQZX.js";
+} from "../../chunk-ECNBEZGK.js";
 import {
   handleSearch
-} from "../../chunk-EDR6KO4U.js";
+} from "../../chunk-2WYIA4PT.js";
 import {
   buildMessages,
   citations,
@@ -43,11 +43,11 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-GEBSMUI2.js";
+} from "../../chunk-PLIWGR5Q.js";
 import {
   embed,
   generateOnce
-} from "../../chunk-RYUQDLIS.js";
+} from "../../chunk-AVNHVFEB.js";
 import {
   authenticate,
   corsHeaders,
@@ -85,7 +85,7 @@ import {
   cfStore,
   cfVectorIndex,
   portModelRunner
-} from "../../chunk-YGQCVPX6.js";
+} from "../../chunk-H6ZULBW2.js";
 
 // workers/worker_public/src/conversations.ts
 var ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -1183,13 +1183,13 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       // stream:false forces the JSON lane (anon defaults to SSE)
       body: JSON.stringify({ ...args, stream: false })
     });
-    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-VLATVJUU.js");
+    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-7GKMDWVB.js");
     let payload;
     if (TOOLS_REGISTRY2.some((t) => t.name === name && t.audiences.includes("mcp"))) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-LAV2VBFO.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-EJEZMA6E.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-SREVUOAP.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-AOUSITHM.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });

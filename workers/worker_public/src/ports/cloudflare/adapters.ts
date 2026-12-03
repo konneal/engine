@@ -78,6 +78,7 @@ export function cfModelRunner(ai: unknown): ModelRunner {
       throw new Error(`embedding failed for all request shapes (${texts.length} text(s))`);
     },
     async rerank(model, query, texts) {
+      let firstErr: unknown = null;
       for (const body of RERANK_SHAPES(query, texts)) {
         try {
           const res: any = await A.run(model, body);
@@ -94,10 +95,11 @@ export function cfModelRunner(ai: unknown): ModelRunner {
             if (Number.isInteger(id) && id >= 0 && id < texts.length && Number.isFinite(s)) scores[id] = s;
           });
           if (scores.some((s) => Number.isFinite(s))) return scores;
-        } catch {
-          // next shape
+        } catch (e) {
+          if (firstErr === null) firstErr = e;
         }
       }
+      if (firstErr !== null) console.error("rerank adapter failed:", String(firstErr).slice(0, 180));
       return null;
     },
     async run(req: GenerateRequest): Promise<GenerateResult> {

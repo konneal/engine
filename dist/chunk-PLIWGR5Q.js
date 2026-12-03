@@ -1,7 +1,7 @@
 import {
   embed,
   rerank
-} from "./chunk-RYUQDLIS.js";
+} from "./chunk-AVNHVFEB.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
@@ -26,7 +26,7 @@ import {
   portIndex,
   portModelRunner,
   portStore
-} from "./chunk-YGQCVPX6.js";
+} from "./chunk-H6ZULBW2.js";
 
 // node_modules/@pubid/pubid/dist/grammar/engine.js
 var ParseFailed = class extends Error {
@@ -22057,26 +22057,25 @@ function rowMeta(r) {
     block: String(r.block ?? "") || void 0
   };
 }
+function lexicalScore(rank) {
+  const bm25 = typeof rank === "number" && Number.isFinite(rank) ? rank : 0;
+  const strength = Math.abs(bm25);
+  return 0.5 * strength / (1 + strength);
+}
 function rowsToHits(rows) {
-  return rows.map((r) => {
-    const bm25 = typeof r.rank === "number" ? r.rank : 0;
-    return {
-      id: String(r.id),
-      score: 1 / (1 + Math.max(0, bm25)),
-      metadata: rowMeta(r),
-      text: String(r.text ?? "")
-    };
-  });
+  return rows.map((r) => ({
+    id: String(r.id),
+    score: lexicalScore(r.rank),
+    metadata: rowMeta(r),
+    text: String(r.text ?? "")
+  }));
 }
 function rowsToMatches(rows) {
-  return rows.map((r) => {
-    const bm25 = typeof r.rank === "number" ? Math.max(0, r.rank) : 0;
-    return {
-      id: String(r.id),
-      score: 1 / (1 + bm25),
-      metadata: { ...rowMeta(r), chunk_text: String(r.text ?? "") }
-    };
-  });
+  return rows.map((r) => ({
+    id: String(r.id),
+    score: lexicalScore(r.rank),
+    metadata: { ...rowMeta(r), chunk_text: String(r.text ?? "") }
+  }));
 }
 async function lexicalWithin(env, query, docNumbers, k = 12) {
   const match2 = ftsMatchQuery(query);
@@ -22342,7 +22341,7 @@ var glossary = {
         definition: String(m.metadata?.chunk_text ?? "").split(" \u2014 ").slice(1).join(" \u2014 ").slice(0, 300),
         docidentifier: String(m.metadata?.docidentifier ?? ""),
         doc_number: String(m.metadata?.doc_number ?? ""),
-        score: rs ? rs[i] : m.score
+        score: rs && Number.isFinite(rs[i]) ? rs[i] : m.score
       })).filter((x) => x.term && x.definition);
     })();
   },
@@ -22932,11 +22931,15 @@ var rerankStage = {
     const scores = await rerank(portModelRunner(c.env), MODELS.rerank, c.query, c.hits.map((h) => h.text));
     console.log("stage: rerank", Date.now() - tRerank, "ms over", c.hits.length, "candidates");
     if (scores) {
-      c.hits.forEach((h, i) => h.rerank_score = scores[i]);
+      const finite = scores.filter((s8) => Number.isFinite(s8));
+      const minFinite = finite.length ? Math.min(...finite) : 0;
+      const span = finite.length ? Math.max(...finite) - minFinite : 0;
+      const floor = minFinite - Math.max(0.01, span);
+      c.hits.forEach((h, i) => h.rerank_score = Number.isFinite(scores[i]) ? scores[i] : floor);
       c.hits.sort((a, b) => (b.rerank_score ?? -Infinity) - (a.rerank_score ?? -Infinity));
       if (c.filter?.doc_number) {
         const families = c.hits.filter((h) => h.metadata.clause_anchor === "family" && String(h.metadata.doc_number ?? "").split("-")[0] === String(c.filter.doc_number).split("-")[0]);
-        const own = families.length ? families : c.hits.filter((h) => String(h.metadata.doc_number ?? "") === String(c.filter.doc_number).split("-")[0] && /^(overview|)$/i.test(String(h.metadata.clause_anchor ?? "")));
+        const own = families.length ? families : c.hits.filter((h) => h.text.trim().length > 0 && h.metadata.doctype !== "certificate" && String(h.metadata.doc_number ?? "") === String(c.filter.doc_number).split("-")[0] && /^(overview|)$/i.test(String(h.metadata.clause_anchor ?? "")));
         if (own.length) {
           const ownIds = new Set(own.map((h) => h.id));
           c.hits = [...own, ...c.hits.filter((h) => !ownIds.has(h.id))];

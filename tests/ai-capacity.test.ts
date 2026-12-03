@@ -5,7 +5,7 @@
 // be mistaken for them, or an ordinary failure would stall every ask.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isCapacityError, CAPACITY_PAUSE_MS } from "../workers/worker_public/src/ai.ts";
+import { isCapacityError, CAPACITY_PAUSE_MS, rerank } from "../workers/worker_public/src/ai.ts";
 
 test("the platform's rate-limit and capacity messages are recognized verbatim", () => {
   // as the binding threw them in the 2026-12-03 gate (wrangler tail)
@@ -35,4 +35,27 @@ test("ordinary failures are not capacity signals — they must never stall the a
 test("the pause is a real wait inside one generation's stall budget", () => {
   assert.ok(Number.isFinite(CAPACITY_PAUSE_MS) && CAPACITY_PAUSE_MS >= 5_000, "too short to outlast the minute window");
   assert.ok(CAPACITY_PAUSE_MS < 120_000, "must stay inside generateOnce's 120 s per-call race");
+});
+
+test("rerank skips empty and whitespace-only texts so one empty vector cannot poison the batch", async () => {
+  const seen: string[][] = [];
+  const fakeAi: any = {
+    async rerank(_m: string, _q: string, texts: string[]) {
+      if (texts.some((t) => !t.trim())) throw new Error("code 5006: text length must be >= 1");
+      seen.push(texts);
+      return texts.map((_, i) => 0.9 - i * 0.2);
+    },
+  };
+  const out = await rerank(fakeAi, "bge", "q", ["first", "", "   ", "second"]);
+  assert.deepEqual(seen, [["first", "second"]]);
+  assert.equal(out?.length, 4);
+  assert.equal(out?.[0], 0.9);
+  assert.ok(Number.isNaN(out?.[1]));
+  assert.ok(Number.isNaN(out?.[2]));
+  assert.equal(out?.[3], 0.7);
+
+  let called = false;
+  const allEmpty = await rerank({ rerank: async () => { called = true; return []; } } as any, "bge", "q", ["", "  "]);
+  assert.equal(allEmpty, null);
+  assert.equal(called, false);
 });

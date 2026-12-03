@@ -1,6 +1,6 @@
 import {
   embed
-} from "./chunk-RYUQDLIS.js";
+} from "./chunk-AVNHVFEB.js";
 import {
   standardKeysFrom
 } from "./chunk-7YMIUTPY.js";
@@ -15,7 +15,7 @@ import {
   portIndex,
   portModelRunner,
   portStore
-} from "./chunk-YGQCVPX6.js";
+} from "./chunk-H6ZULBW2.js";
 
 // workers/worker_public/src/refs.ts
 var REF = /\[\[(u:(?:u:)?[A-Za-z0-9_-]+)\]\]/g;
@@ -1509,7 +1509,7 @@ async function runFind(env, args) {
     };
   }
   try {
-    const { portStore: portStore2 } = await import("./env-BZWHCSCL.js");
+    const { portStore: portStore2 } = await import("./env-4LR6Y5CC.js");
     const res = await portStore2(env).prepare(compiled.sql).bind(...compiled.params).all();
     const rows = res?.results ?? [];
     const body = rows.length ? rows.map((r) => JSON.stringify(r)).join("\n") : "No rows matched. Either the predicates are too narrow or the data is absent \u2014 state which, and consider widening.";
