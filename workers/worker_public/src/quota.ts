@@ -7,7 +7,14 @@ import type { Background } from "./ports/runtime.ts";
 export async function kvIncr(cache: KVNamespace, key: string, step = 1): Promise<number> {
   const cur = Number((await cache.get(key)) ?? "0");
   const next = cur + step;
-  await cache.put(key, String(next), { expirationTtl: 90000 });
+  // Cloudflare KV rate-limits writes to the same key to 1/s (429 Too Many
+  // Requests). Fail open on a rejected counter write so rapid back-to-back
+  // requests (e.g. /mcp tool calls) never 500 on telemetry/quota accounting.
+  try {
+    await cache.put(key, String(next), { expirationTtl: 90000 });
+  } catch (e) {
+    console.error("kvIncr: put failed —", String(e).slice(0, 120));
+  }
   return next;
 }
 

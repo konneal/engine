@@ -1,5 +1,5 @@
 // Passage search: retrieval without generation (TODO.impl/23).
-import { LIMITS, MODELS, num, sha256Hex } from "./config";
+import { LIMITS, MODELS, num, sha256Hex, roleModel } from "./config";
 import { portModelRunner } from "./env.ts";
 import type { Background } from "./ports/runtime.ts";
 import { retrieve } from "./pipeline";
@@ -31,7 +31,7 @@ export async function handleSearch(
     return err(429, "quota_exceeded", `Daily search limit reached (${quota.limit}). Try again tomorrow.`);
   }
 
-  const understanding = await understandQuery(portModelRunner(env), MODELS.understand, q.query, []);
+  const understanding = await understandQuery(portModelRunner(env), roleModel(env, "understand"), q.query, []);
   const graphDocNumbers = await graphExpand(env, understanding);
   // the license entitlement set rides the body exactly as it does on the
   // ask path (TODO.external-refs/08): request-scoped, whitelist-validated,

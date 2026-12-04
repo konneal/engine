@@ -29,7 +29,7 @@ failure modes in `docs/spec-pipeline.md`; the HTTP surface in
 │  └────────────────────────────────────────────────────────────────┘ │
 │                              ↓                                      │
 │  ┌─ 1. QUERY UNDERSTANDING (LLM) ─────────────────────────────────┐ │
-│  │  qwen3-30b-a3b → strict JSON (prompts/understanding.md):       │ │
+│  │  deepseek-v4.1-flash (roleModel "understand") → strict JSON:    │ │
 │  │  · intent (see layer 0)  · docidentifier/docnumber             │ │
 │  │  · process_intent  (certify/apply → B-series, not R-series)    │ │
 │  │  · term  ("what is a load cell" → "load cell")                 │ │
@@ -92,7 +92,7 @@ failure modes in `docs/spec-pipeline.md`; the HTTP surface in
 │  └────────────────────────────────────────────────────────────────┘ │
 │                              ↓                                      │
 │  ┌─ 9. CRAG GRADER ───────────────────────────────────────────────┐ │
-│  │  deepseek-v4-flash grades passages good/weak/bad               │ │
+│  │  deepseek-v4.1-flash (roleModel "grader") grades good/weak/bad │ │
 │  │  · good → generate                                             │ │
 │  │  · weak → ONE corrective re-retrieval (doc ident made          │ │
 │  │    explicit); accepted only on strictly better grade           │ │
@@ -101,7 +101,8 @@ failure modes in `docs/spec-pipeline.md`; the HTTP surface in
 │  └────────────────────────────────────────────────────────────────┘ │
 │                              ↓                                      │
 │  ┌─ 10. GENERATION ───────────────────────────────────────────────┐ │
-│  │  Anon: qwen3-30b-a3b-fp8 | Member: qwen3.8-27b                │ │
+│  │  Both tiers: deepseek-v4.1-flash (roleModel member/anon;       │ │
+│  │  glm-5.3 fallback). Every model call goes through roleModel()  │ │
 │  │  System prompt is DATA (prompts/system.md, {{PLACEHOLDERS}}   │ │
 │  │  filled from code; per-corpus notes travel with the DATASETS  │ │
 │  │  catalog entry)                                                 │ │
@@ -232,7 +233,7 @@ failure modes in `docs/spec-pipeline.md`; the HTTP surface in
 │    ES256 via JWKS, RFC 8414 discovery)                             │
 │  · RAG-minted HMAC session cookie (7-day, sliding renewal)        │
 │  · Anon: 20/day per IP (KV counter)                                │
-│  · Member: 300/day, qwen3.8-27b model                              │
+│  · Member: 300/day, deepseek-v4.1-flash (roleModel member)        │
 │  · API key: per-key limits, D1-backed                              │
 │  · Operator IP exemption (env + KV override)                       │
 │  · Role-gated datasets panel (ISO corpus: mc_member, etc.)        │
@@ -283,7 +284,8 @@ failure modes in `docs/spec-pipeline.md`; the HTTP surface in
 ## 2026-09 additions (delta over the 2026-08-26 map)
 
 - **Multimodal generation**: figure units among the used passages attach
-  their R2 pixels to the glm-5.3-flash call (`attachFigureImages`) — the
+  their R2 pixels to the answer model's call (`attachFigureImages`;
+  glm-5.3 fallback) — the
   model reads labels that exist only in the image. Users can attach a
   photo (`image` data URL on /v1/ask, validated, 6MB) — text still drives
   retrieval; image asks bypass both caches.

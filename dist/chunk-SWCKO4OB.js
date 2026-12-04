@@ -77,7 +77,7 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-Q7QL3457.js";
+} from "./chunk-3SGGVZZ4.js";
 import {
   CAPACITY_PAUSE_MS,
   embed,
@@ -1622,7 +1622,7 @@ async function runDecisionPass(env, opts) {
   const passages = opts.passages.filter(Boolean).slice(0, 8).map((p) => p.slice(0, 1600));
   if (!passages.length) return null;
   try {
-    const deriveModel = env.DECISIONS_EXTRACT_MODEL || MODELS.member;
+    const deriveModel = env.DECISIONS_EXTRACT_MODEL || roleModel(env, "member");
     const derived = await portModelRunner(env).run({
       model: deriveModel,
       messages: [
@@ -1793,13 +1793,13 @@ async function processImport(ports, row, mime, bytes) {
         return;
       }
     } else {
-      text = await visionTranscribe(ports.model, mime, bytes);
+      text = await visionTranscribe(ports.model, mime, bytes, ports.answerModel ?? MODELS.member);
       if (!text || text.replace(/\s+/g, "").length < 20) {
         await setStatus("failed", null, "The vision lane could not read this image. Try a sharper photo.");
         return;
       }
     }
-    const extraction = await structureDocument(ports.model, row.name, mime, text);
+    const extraction = await structureDocument(ports.model, row.name, mime, text, ports.answerModel ?? MODELS.member);
     const fieldsLine = Object.entries(extraction.fields).map(([k, v]) => `${k}: ${v}`).join("; ");
     const chunkText = `Member document (${extraction.kind}) \u2014 ${row.name}. ${fieldsLine}. ${extraction.summary}
 
@@ -1837,13 +1837,13 @@ ${extraction.text.slice(0, 8e3)}`;
 function extractKind(fields) {
   return fields.kind || "other";
 }
-async function visionTranscribe(model, mime, bytes) {
+async function visionTranscribe(model, mime, bytes, modelId) {
   let binary = "";
   const CHUNK = 32768;
   for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   const dataUrl = `data:${mime};base64,${btoa(binary)}`;
   const res = await model.run({
-    model: MODELS.member,
+    model: modelId,
     messages: [
       { role: "system", content: "Transcribe everything you can read in this document image \u2014 certificate numbers, holders, models, values, dates, clause references. Transcribe first; organize nothing." },
       { role: "user", content: [{ type: "image_url", image_url: { url: dataUrl } }] }
@@ -1854,9 +1854,9 @@ async function visionTranscribe(model, mime, bytes) {
   });
   return res.text ?? "";
 }
-async function structureDocument(model, name, mime, text) {
+async function structureDocument(model, name, mime, text, modelId) {
   const res = await model.run({
-    model: MODELS.member,
+    model: modelId,
     messages: [
       { role: "system", content: `You classify and structure an imported metrology document. Answer with ONE JSON object: {"kind": "certificate"|"test_report"|"other", "fields": {\u2026short typed fields\u2026}, "summary": "one paragraph a retrieval engine can answer from"}. Certificates carry certificate numbers (like R60/2021-XX1-24.01), holders, models, issue dates. Test reports carry measured values, uncertainties, instruments, clause references. Fields use snake_case names, values verbatim from the text. Never invent a value the text does not carry.` },
       { role: "user", content: `Document name: ${name}
@@ -2360,6 +2360,12 @@ async function generateStream(env, model, messages, effort) {
   }
   return null;
 }
+function flattenForTextModel(messages) {
+  const isFigureAttachMessage = (m) => Array.isArray(m.content) && m.content.some((part) => part?.type === "text" && /^The original image of figure unit /.test(part.text ?? ""));
+  return messages.filter((m) => !isFigureAttachMessage(m)).map(
+    (m) => typeof m.content === "string" ? m : { ...m, content: m.content.filter((p) => p?.type === "text").map((p) => (p?.text ?? "").replace(/\n?\(The user attached an image with this question; interpret it directly when answering\.\)/, "")).join("\n") }
+  );
+}
 async function summarizeHistory(env, model, turns) {
   try {
     const convo = turns.map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.content.slice(0, 1200)}`).join("\n").slice(0, 24e3);
@@ -2532,7 +2538,7 @@ async function handleAsk(env, ctx, req, tier, key) {
   const federate = (member || keyLicensed) && service && isoOn ? (q2) => retrieveInternal(service, fedAuth, q2) : void 0;
   const userDocs = member && env.USER_DOCS_INDEX ? (q2) => queryUserLane(cfModelRunner(env.AI), cfVectorIndex(env.USER_DOCS_INDEX), member.sub, q2, THRESHOLDS.userLaneK) : void 0;
   const ns = tier === "key" ? `k:${key.id}` : member ? `m:${member.sub}` : "anon";
-  const model = member ? MODELS.member : MODELS.anon;
+  const model = roleModel(env, member ? "member" : "anon");
   const prev = typeof body?.prev === "string" ? body.prev.slice(0, 800) : void 0;
   const rawHistory = Array.isArray(body?.history) ? body.history : [];
   const history = rawHistory.filter((h) => (h?.role === "user" || h?.role === "assistant") && typeof h?.content === "string" && h.content.trim()).slice(-24).map((h) => ({ role: h.role, content: h.content.slice(0, 4e3) }));
@@ -2561,14 +2567,14 @@ async function handleAsk(env, ctx, req, tier, key) {
   let nameplate = null;
   if (effectiveImage && /certificate|certified|certification/i.test(q.query)) {
     mark("Reading the nameplate photograph");
-    nameplate = await extractNameplate(env.AI, MODELS.member, effectiveImage).catch(() => null);
+    nameplate = await extractNameplate(env.AI, roleModel(env, "member"), effectiveImage).catch(() => null);
     if (nameplate?.manufacturer) {
       mark(`Nameplate read: ${nameplate.manufacturer}${nameplate.model ? ` ${nameplate.model}` : ""}`);
     }
   }
   const budget = num(env, "INPUT_TOKEN_BUDGET", LIMITS.inputTokenBudget);
   const { kept: keptHistory, overflow } = splitHistory(history, budget);
-  const summary = overflow.length >= 2 ? await summarizeHistory(env, MODELS.understand, overflow) ?? void 0 : void 0;
+  const summary = overflow.length >= 2 ? await summarizeHistory(env, roleModel(env, "understand"), overflow) ?? void 0 : void 0;
   let retrieved;
   const fresh = freshRequested(body);
   const multiTurn = body?.multi_turn !== false;
@@ -2583,7 +2589,7 @@ async function handleAsk(env, ctx, req, tier, key) {
     const finishLine = (message) => {
       if (live2) {
         live2.send({ type: "token", v: message });
-        live2.send({ type: "done", model: MODELS.member, query_hash: "", context_applied: NO_CONTEXT });
+        live2.send({ type: "done", model, query_hash: "", context_applied: NO_CONTEXT });
         live2.close();
         return null;
       }
@@ -2603,7 +2609,7 @@ async function handleAsk(env, ctx, req, tier, key) {
       if (live2) {
         live2.send({ type: "citations", citations: cached.value.citations ?? [], quota, context_applied: cctx, ...cached.value.source_quality ? { source_quality: cached.value.source_quality, confidence_note: cached.value.confidence_note ?? null, ...cached.value.experimental_sources ? { experimental_sources: cached.value.experimental_sources } : {}, ...cached.value.entailment ? { entailment: cached.value.entailment } : {} } : {} });
         live2.send({ type: "token", v: cached.value.answer ?? "" });
-        live2.send({ type: "done", model: cached.value.model ?? MODELS.member, query_hash: cached.value.query_hash, served_from: "cache", context_applied: cctx });
+        live2.send({ type: "done", model: cached.value.model ?? model, query_hash: cached.value.query_hash, served_from: "cache", context_applied: cctx });
         live2.close();
         return null;
       }
@@ -2759,12 +2765,12 @@ Certificates are issued per recommendation family \u2014 the register carries no
           registerBlock = block;
           aggregateNoteText = aggregateNote(agg);
           const queryHash2 = await sha256Hex(q2.query);
-          telemetry(env, ctx, tier, "ask", MODELS.member, true, answer2.length, queryHash2, q2.lang, void 0, telemetryMeta());
+          telemetry(env, ctx, tier, "ask", model, true, answer2.length, queryHash2, q2.lang, void 0, telemetryMeta());
           const tq2 = await chargeAnswerTokens(env, bucketId, void 0, q2.query.length, answer2.length, keyDayLimit);
           const payload = {
             answer: answer2,
             citations: [{ docidentifier: `${P().publisher.name}-CS certificate register (family ${agg.family})`, corpus: "register" }],
-            model: MODELS.member,
+            model,
             query_hash: queryHash2,
             follow_ups: [],
             blocks: [block],
@@ -2776,7 +2782,7 @@ Certificates are issued per recommendation family \u2014 the register carries no
           if (live2) {
             live2.send({ type: "citations", citations: payload.citations, quota: payload.quota, context_applied: NO_CONTEXT });
             live2.send({ type: "token", v: answer2 });
-            live2.send({ type: "done", model: MODELS.member, query_hash: queryHash2, blocks: [block], follow_ups: [], context_applied: NO_CONTEXT, read: readAs() });
+            live2.send({ type: "done", model, query_hash: queryHash2, blocks: [block], follow_ups: [], context_applied: NO_CONTEXT, read: readAs() });
             live2.send({ type: "quota", quota: payload.quota });
             live2.close();
             return null;
@@ -2827,7 +2833,7 @@ ${summary}` }] : [],
         return null;
       }
       let answer2 = await generateOnce(env, model, messages2, effort);
-      if (answer2 === null) answer2 = await generateOnce(env, MODELS.fallback, messages2, effort);
+      if (answer2 === null) answer2 = await generateOnce(env, roleModel(env, "fallback"), messages2, effort);
       if (answer2 === null) {
         telemetry(env, ctx, tier, "ask", model, false, 0, queryHash2, q2.lang, void 0, telemetryMeta());
         return err(502, "generation_failed", "The generation model is unavailable; please retry.");
@@ -3117,7 +3123,7 @@ Answer account questions from these records ONLY: name the record when you use i
       })();
       if (retrieved.hits.length >= 4 && (member || understanding?.complexity === "complex")) {
         const tl = Date.now();
-        const reordered = await listwiseRerank(env, MODELS.listwise, understanding?.standalone_query || q2.query, retrieved.hits);
+        const reordered = await listwiseRerank(env, roleModel(env, "listwise"), understanding?.standalone_query || q2.query, retrieved.hits);
         stageTiming.listwise = Date.now() - tl;
         if (reordered) {
           console.log("listwise: reordered", reordered[0]?.metadata?.docidentifier ?? "?", "to top");
@@ -3300,7 +3306,7 @@ ${doc.text}` }
     const queryHash = await sha256Hex(q2.query);
     const cites = escalateAnswer ? escalationCitation() : [...registerCitation, ...boundModel ? [modelCitation(boundModel), ...citations(usedHits)] : citations(usedHits)];
     if (live2) {
-      const stream = await generateStream(env, model, messages, routeEffort(routed.route));
+      const stream = await generateStream(env, model, messages, routeEffort(routed.route)) ?? await generateStream(env, roleModel(env, "fallback"), flattenForTextModel(messages), routeEffort(routed.route));
       if (stream) {
         const send = (obj) => live2.send(obj);
         for (const step of agentSteps) {
@@ -3519,7 +3525,7 @@ ${doc.text}` }
         live2.close();
       } else {
         live2.send({ type: "token", v: "The generation model is unavailable; please retry." });
-        live2.send({ type: "done", model: MODELS.member, query_hash: "", context_applied: NO_CONTEXT });
+        live2.send({ type: "done", model, query_hash: "", context_applied: NO_CONTEXT });
         live2.close();
         return null;
       }
@@ -3532,7 +3538,7 @@ ${doc.text}` }
         query: q2.query,
         hits: usedHits,
         lang: q2.lang,
-        draftModel: MODELS.member,
+        draftModel: roleModel(env, "member"),
         verifierModel: roleModel(env, "verifier")
       }).catch((e) => {
         console.log("speculative: failed, falling through \u2014", String(e).slice(0, 120));
@@ -3547,11 +3553,8 @@ ${doc.text}` }
     if (!answer) answer = await generateOnce(env, model, messages, routeEffort(routed.route));
     if (answer === null) {
       generateRetries += 1;
-      const isFigureAttachMessage = (m) => Array.isArray(m.content) && m.content.some((part) => part?.type === "text" && /^The original image of figure unit /.test(part.text ?? ""));
-      const flat = messages.filter((m) => !isFigureAttachMessage(m)).map(
-        (m) => typeof m.content === "string" ? m : { ...m, content: m.content.filter((p) => p?.type === "text").map((p) => (p?.text ?? "").replace(/\n?\(The user attached an image with this question; interpret it directly when answering\.\)/, "")).join("\n") }
-      );
-      answer = await generateOnce(env, MODELS.fallback, flat, routeEffort(routed.route));
+      const flat = flattenForTextModel(messages);
+      answer = await generateOnce(env, roleModel(env, "fallback"), flat, routeEffort(routed.route));
     }
     if (answer === null) {
       telemetry(env, ctx, tier, "ask", model, false, 0, queryHash, q2.lang, void 0, telemetryMeta());
@@ -3706,7 +3709,7 @@ ${doc.text}` }
       }
       telemetryDecisions(env, ctx, tier, queryHash, decisionsOut ?? null, Date.now() - tStart);
     }
-    const out = { answer, citations: finalCites, ...jsonQuality ? { source_quality: jsonQuality, confidence_note: entailmentNote || qualityNote(jsonQuality), ...entailment ? { entailment } : {}, ...jsonQuality === "ocr" ? { experimental_sources: experimentalSourceLabels(finalCites) } : {} } : {}, model: MODELS.member, query_hash: queryHash, follow_ups: refusalShaped(answer, refusalScope(answerCites(answer))) ? [] : understanding?.follow_ups ?? [], blocks: [...c2ns.blocks, ...verdictBlock ? [verdictBlock] : [], ...conditionBlock ? [conditionBlock] : [], ...aggregationBlock ? [aggregationBlock] : [], ...registerBlock ? [registerBlock] : [], ...completionBlocks], context_applied: ctxApplied, ...liveRecords ? { records: liveRecords } : {}, ...decisionsOut ? { decisions: decisionsOut } : {}, ...ablate ? { ablate } : {}, route: { route: routed.route, features: routed.features } };
+    const out = { answer, citations: finalCites, ...jsonQuality ? { source_quality: jsonQuality, confidence_note: entailmentNote || qualityNote(jsonQuality), ...entailment ? { entailment } : {}, ...jsonQuality === "ocr" ? { experimental_sources: experimentalSourceLabels(finalCites) } : {} } : {}, model, query_hash: queryHash, follow_ups: refusalShaped(answer, refusalScope(answerCites(answer))) ? [] : understanding?.follow_ups ?? [], blocks: [...c2ns.blocks, ...verdictBlock ? [verdictBlock] : [], ...conditionBlock ? [conditionBlock] : [], ...aggregationBlock ? [aggregationBlock] : [], ...registerBlock ? [registerBlock] : [], ...completionBlocks], context_applied: ctxApplied, ...liveRecords ? { records: liveRecords } : {}, ...decisionsOut ? { decisions: decisionsOut } : {}, ...ablate ? { ablate } : {}, route: { route: routed.route, features: routed.features } };
     const cacheable = !contextual && !declaredCtx && !ablate && !registerBypass && cacheableAnswer(answer, refusalScope(answerCites(answer))) && finalAnchors.violations.length === 0;
     if (cacheable) {
       const ck = exactCacheKey(env.INDEX_VERSION, gen, ns, await sha256Hex(cacheKeyMaterial(q2.query, q2.lang, salt)));

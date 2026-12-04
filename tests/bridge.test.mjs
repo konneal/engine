@@ -8,15 +8,20 @@ import assert from "node:assert/strict";
 import { isAllowedBubbleOrigin, bubbleConfirmPage } from "../workers/worker_public/src/bubble.ts";
 import { mintSessionToken, readSession, SESSION_COOKIE } from "../workers/worker_public/src/session.ts";
 import { readSession as readSessionShared } from "../workers/shared/session.ts";
+import { P } from "../workers/worker_public/src/profile.ts";
 
 const SECRET = "test-secret-not-real";
 
+// The engine is publisher-neutral: the estate pattern comes from the
+// profile (the generated fixture here), never from a hard-coded domain.
+const SUFFIX = P().publisher.domains.origin_suffix;
+
 test("origin allowlist: the estate pattern + localhost only", () => {
   for (const ok of [
-    "https://oimlsmart.org",
-    "https://www.oimlsmart.org",
-    "https://app.oimlsmart.org",
-    "https://ai.oimlsmart.org",
+    `https://${SUFFIX}`,
+    `https://www.${SUFFIX}`,
+    `https://app.${SUFFIX}`,
+    `https://ai.${SUFFIX}`,
     "http://localhost:5190",
     "http://localhost",
     "http://127.0.0.1:4173",
@@ -26,12 +31,12 @@ test("origin allowlist: the estate pattern + localhost only", () => {
   for (const no of [
     "",
     "https://evil.com",
-    "https://oimlsmart.org.evil.com",
-    "https://evil-oimlsmart.org",
-    "http://oimlsmart.org", // plain http off localhost
-    "https://OIMLSMART.ORG.evil.com",
+    `https://${SUFFIX}.evil.com`,
+    `https://evil-${SUFFIX}`,
+    `http://${SUFFIX}`, // plain http off localhost
+    `https://${SUFFIX.toUpperCase()}.evil.com`,
     "javascript:alert(1)",
-    "https://oimlsmart.org@evil.com",
+    `https://${SUFFIX}@evil.com`,
     "null",
   ]) {
     assert.equal(isAllowedBubbleOrigin(no), false, no);

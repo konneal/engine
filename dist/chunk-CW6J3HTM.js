@@ -6,7 +6,7 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "./chunk-Q7QL3457.js";
+} from "./chunk-3SGGVZZ4.js";
 import {
   corsHeaders,
   err,
@@ -22,6 +22,7 @@ import {
   LIMITS,
   MODELS,
   num,
+  roleModel,
   sha256Hex
 } from "./chunk-22WB6IVC.js";
 import {
@@ -40,7 +41,7 @@ async function handleSearch(env, ctx, req, tier, key) {
   if (!quota.ok) {
     return err(429, "quota_exceeded", `Daily search limit reached (${quota.limit}). Try again tomorrow.`);
   }
-  const understanding = await understandQuery(portModelRunner(env), MODELS.understand, q.query, []);
+  const understanding = await understandQuery(portModelRunner(env), roleModel(env, "understand"), q.query, []);
   const graphDocNumbers = await graphExpand(env, understanding);
   const standardKeys = entitlementScope(standardKeysFrom(body));
   let retrieved;

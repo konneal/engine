@@ -109,27 +109,15 @@ export const sectionDescent: Stage = {
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 25);
-    if (kids.length) {
-      const cv = await c.env.VECTORIZE.query(c.vector, {
-        topK: 3,
-        returnMetadata: "all",
-        filter: {
-          $and: [
-            { doc_id: { $eq: sectionHit.metadata.doc_id } },
-            { clause_anchor: { $in: kids } },
-          ],
-        },
-      });
-      const childHits = (cv.matches ?? [])
-        .filter((m: any) => !m.metadata?.section_summary)
-        .map((m: any) => ({
-          id: m.id,
-          score: m.score * THRESHOLDS.sectionDescentDiscount,
-          metadata: m.metadata as ChunkMeta,
-          text: (m.metadata?.chunk_text as string) ?? "",
-        }))
-        .filter((x: Hit) => !c.finalHits.some((h) => h.id === x.id))
-        .slice(0, 2);
+    if (kids.length && c.env.DB) {
+      // Read child clauses from D1 directly (same as level 2 above): Vectorize
+      // rejects $and arrays (40026) and does not index doc_id / clause_anchor.
+      const order = new Map(kids.map((a, i) => [a, i]));
+      const childHits = (await clausesOf(c.env, String(sectionHit.metadata.doc_id), kids, 6))
+        .filter((x) => !x.metadata?.section_summary && !c.finalHits.some((h) => h.id === x.id))
+        .sort((a, b) => (order.get(String(a.metadata.clause_anchor ?? "")) ?? 99) - (order.get(String(b.metadata.clause_anchor ?? "")) ?? 99))
+        .slice(0, 2)
+        .map((x) => ({ ...x, score: sectionHit.score * THRESHOLDS.sectionDescentDiscount }));
       if (childHits.length) {
         c.finalHits = [...c.finalHits.filter((h) => h !== sectionHit), ...childHits];
         console.log(

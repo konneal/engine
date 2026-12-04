@@ -9,7 +9,7 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-WRSUXIS7.js";
+} from "../../chunk-SWCKO4OB.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
@@ -18,7 +18,7 @@ import {
 } from "../../chunk-ECNBEZGK.js";
 import {
   handleSearch
-} from "../../chunk-5PKKAHY4.js";
+} from "../../chunk-CW6J3HTM.js";
 import {
   buildMessages,
   citations,
@@ -43,7 +43,7 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-Q7QL3457.js";
+} from "../../chunk-3SGGVZZ4.js";
 import {
   embed,
   generateOnce
@@ -878,7 +878,7 @@ async function handleResearch(env, ctx, req, session) {
 async function run(env, ctx, q, maxIters, emit) {
   const started = Date.now();
   const queryHash = await sha256Hex(q.query);
-  const understanding = await understandQuery(portModelRunner(env), MODELS.understand, q.query, [], []);
+  const understanding = await understandQuery(portModelRunner(env), roleModel(env, "understand"), q.query, [], []);
   const graphDocNumbers = await graphExpand(env, understanding);
   const eNote = await editionNote(env, understanding);
   const accumulated = /* @__PURE__ */ new Map();
@@ -910,7 +910,7 @@ ${older.map((h) => `- ${h.metadata.docidentifier ?? ""} \xA7${h.metadata.clause_
 ` : "";
     judge = await (async () => {
       try {
-        const res = await env.AI.run(MODELS.grader, {
+        const res = await env.AI.run(roleModel(env, "grader"), {
           messages: [
             { role: "system", content: fill(research_default, promptVars()).trimEnd() },
             { role: "user", content: `Research question: ${q.query}
@@ -955,10 +955,11 @@ ${recent.map((h, n) => `[${n + 1}] ${h.metadata.docidentifier ?? ""} \xA7${h.met
     throw new Error("Search is briefly busy \u2014 please retry in a moment.");
   }
   const { messages, usedHits } = buildMessages(q.query, used, q.lang, [], eNote || void 0, void 0, LIMITS.inputTokenBudget);
-  let answer = await generateOnce(env, MODELS.research, messages);
-  if (answer === null) answer = await generateOnce(env, MODELS.fallback, messages);
+  const researchModel = roleModel(env, "research");
+  let answer = await generateOnce(env, researchModel, messages);
+  if (answer === null) answer = await generateOnce(env, roleModel(env, "fallback"), messages);
   if (answer === null) {
-    telemetry(env, ctx, "member", "research", MODELS.research, false, 0, queryHash, q.lang);
+    telemetry(env, ctx, "member", "research", researchModel, false, 0, queryHash, q.lang);
     throw new Error("The generation model is unavailable; please retry.");
   }
   answer = canonicalRefusal(answer, { cited: /\[[^\]]+\]/.test(answer), conversational: false });
@@ -967,11 +968,11 @@ ${recent.map((h, n) => `[${n + 1}] ${h.metadata.docidentifier ?? ""} \xA7${h.met
   const out = {
     answer,
     citations: citations(usedHits),
-    model: MODELS.research,
+    model: researchModel,
     query_hash: queryHash,
     research: { iterations, passages: used.length, elapsed_ms: Date.now() - started, sufficient: judge?.sufficient ?? null }
   };
-  telemetry(env, ctx, "member", "research", MODELS.research, true, answer.length, queryHash, q.lang);
+  telemetry(env, ctx, "member", "research", researchModel, true, answer.length, queryHash, q.lang);
   emit?.({ type: "pass", n: iterations, of: maxIters, phase: "writing", passages: used.length });
   return out;
 }
@@ -1189,7 +1190,7 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-6SWT3KSC.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-DE5ADCVM.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-WKHYCVT5.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-KIN474QS.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });
@@ -1605,7 +1606,7 @@ async function memoriesRoute(c) {
   return withCors(await handleMemories(c.env, who.sub, c.req, { method: c.req.method, id: c.params.id }), corsHeaders(c.req));
 }
 function userDocumentPorts(env) {
-  return { store: cfStore(env.DB), blobs: cfBlobs(env.USER_DOCS), lane: cfVectorIndex(env.USER_DOCS_INDEX), model: cfModelRunner(env.AI) };
+  return { store: cfStore(env.DB), blobs: cfBlobs(env.USER_DOCS), lane: cfVectorIndex(env.USER_DOCS_INDEX), model: cfModelRunner(env.AI), answerModel: roleModel(env, "member") };
 }
 async function userDocumentsRoute(c) {
   const who = await opIdentity(c, "Sign in to manage your documents");
