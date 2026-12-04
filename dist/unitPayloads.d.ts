@@ -22,3 +22,8 @@ export declare function unitPayloadRows(db: StoreQuery, keys: readonly UnitKey[]
  *  pattern), from the document-scoped table — or the legacy one where
  *  that deployment has none. */
 export declare function publicationUnitRows(db: StoreQuery, type: string, docidentifierLike: string, limit: number): Promise<UnitRow[]>;
+/** Store a generated description on a unit — on its document's row when
+ *  the document is known, and on the legacy row only when that row IS
+ *  the same document's: a bare unit id names the last writer, and a
+ *  caption meant for one publication must never land on another's. */
+export declare function writeUnitDescription(db: StoreQuery, unitId: string, description: string, docId?: string | null): Promise<void>;

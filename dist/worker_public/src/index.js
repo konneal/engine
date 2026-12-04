@@ -9,16 +9,16 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-RX7FL5D6.js";
+} from "../../chunk-GJHB3LY4.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
   bindModelNode,
   modelGroundingBlock
-} from "../../chunk-UZHUND67.js";
+} from "../../chunk-2DBXRO4E.js";
 import {
   handleSearch
-} from "../../chunk-3MV3UO6Q.js";
+} from "../../chunk-6HW7R5SI.js";
 import {
   buildMessages,
   citations,
@@ -43,11 +43,13 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-73GZKS2T.js";
+} from "../../chunk-JEPZ7SNP.js";
 import {
   embed,
-  generateOnce
-} from "../../chunk-QYNFNOKE.js";
+  generateOnce,
+  unitPayloadRows,
+  writeUnitDescription
+} from "../../chunk-5OSQMWRV.js";
 import {
   authenticate,
   corsHeaders,
@@ -589,8 +591,8 @@ ${chain || "(no successor edges recorded)"}` }
     return err(502, "family_summary_failed", String(e?.message ?? e).slice(0, 200));
   }
 }
-async function loadUnitAsset(env, unitId) {
-  const row = await env.DB.prepare("SELECT payload, docidentifier FROM unit_payloads WHERE unit_id = ?1").bind(unitId).first();
+async function loadUnitAsset(env, unitId, docId) {
+  const [row] = await unitPayloadRows(env.DB, [{ unit_id: unitId, doc_id: docId || null }]);
   if (!row) return { error: err(404, "not_found", "no unit_payload row for that id") };
   const payload = JSON.parse(String(row.payload));
   const uri = payload.uri ?? "";
@@ -612,11 +614,12 @@ async function handleVisionJudge(env, req) {
   if (auth !== `Bearer ${env.ADMIN_TOKEN}`) return err(401, "unauthorized", "Invalid admin token");
   const body = await readJson(req);
   const unitId = typeof body?.unit_id === "string" ? body.unit_id : "";
+  const docId = typeof body?.doc_id === "string" ? body.doc_id.slice(0, 200) : "";
   const capA = typeof body?.captions?.a === "string" ? body.captions.a.slice(0, 2e3) : "";
   const capB = typeof body?.captions?.b === "string" ? body.captions.b.slice(0, 2e3) : "";
   if (!unitId || !capA || !capB) return err(400, "invalid_input", "unit_id and captions.a/.b required");
   try {
-    const loaded = await loadUnitAsset(env, unitId);
+    const loaded = await loadUnitAsset(env, unitId, docId);
     if (loaded.error) return loaded.error;
     const swap = Math.random() < 0.5;
     const first = swap ? capB : capA;
@@ -659,12 +662,13 @@ async function handleCaption(env, req) {
   if (auth !== `Bearer ${env.ADMIN_TOKEN}`) return err(401, "unauthorized", "Invalid admin token");
   const body = await readJson(req);
   const unitId = typeof body?.unit_id === "string" ? body.unit_id : "";
+  const docId = typeof body?.doc_id === "string" ? body.doc_id.slice(0, 200) : "";
   const context = typeof body?.context === "string" ? body.context.slice(0, 400) : "";
   const override = typeof body?.model === "string" && body.model.startsWith("@cf/") ? body.model : null;
   const dryRun = body?.dry_run === true;
   if (!unitId) return err(400, "invalid_input", "unit_id required");
   try {
-    const loaded = await loadUnitAsset(env, unitId);
+    const loaded = await loadUnitAsset(env, unitId, docId);
     if (loaded.error) return loaded.error;
     const row = loaded.row;
     const b64 = loaded.b64;
@@ -700,8 +704,8 @@ async function handleCaption(env, req) {
       const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
       return end === -1 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, end + 1);
     })();
-    if (!dryRun) await env.DB.prepare("UPDATE unit_payloads SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2").bind(desc, unitId).run();
-    return json({ ok: true, unit_id: unitId, model: override ?? roleModel(env, "caption"), dry_run: dryRun || void 0, description: desc });
+    if (!dryRun) await writeUnitDescription(env.DB, unitId, desc, docId);
+    return json({ ok: true, unit_id: unitId, doc_id: docId || void 0, model: override ?? roleModel(env, "caption"), dry_run: dryRun || void 0, description: desc });
   } catch (e) {
     return err(502, "caption_failed", String(e).slice(0, 200));
   }
@@ -1184,13 +1188,13 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       // stream:false forces the JSON lane (anon defaults to SSE)
       body: JSON.stringify({ ...args, stream: false })
     });
-    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-JWKGPVEG.js");
+    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-JBCL7UQO.js");
     let payload;
     if (TOOLS_REGISTRY2.some((t) => t.name === name && t.audiences.includes("mcp"))) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-XQR7LQPG.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-UMSZNYGP.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-CDJCSFI4.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-3V6EFKFX.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });

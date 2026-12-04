@@ -6,7 +6,7 @@
 // limits) rendered OIML R 91-2's influence-factors table under it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unitPayloadRows, publicationUnitRows } from "../workers/worker_public/src/unitPayloads.ts";
+import { unitPayloadRows, publicationUnitRows, writeUnitDescription } from "../workers/worker_public/src/unitPayloads.ts";
 import { contractV2, resolveBlocks } from "../workers/worker_public/src/refs.ts";
 import type { StoreQuery } from "../workers/worker_public/src/ports/store.ts";
 
@@ -131,4 +131,66 @@ test("an empty key list asks the store for nothing", async () => {
   const db = fakeDb({ doc: docRows, legacy: legacyRows });
   assert.deepEqual(await unitPayloadRows(db, []), []);
   assert.equal(db.queries.length, 0);
+});
+
+// ── the caption write (the admin caption and vision-judge routes) ──
+function recordingDb(opts: { docTableMissing?: boolean } = {}) {
+  const writes: { sql: string; binds: unknown[] }[] = [];
+  const db: any = {
+    writes,
+    prepare(sql: string) {
+      return {
+        bind(...values: unknown[]) {
+          return {
+            async run() {
+              if (opts.docTableMissing && sql.includes("unit_payloads_doc")) throw new Error("no such table: unit_payloads_doc");
+              writes.push({ sql, binds: values });
+              return {};
+            },
+            async all() {
+              return { results: [] };
+            },
+            async first() {
+              return null;
+            },
+          };
+        },
+        async run() {
+          return this.bind().run();
+        },
+        async all() {
+          return { results: [] };
+        },
+        async first() {
+          return null;
+        },
+      };
+    },
+    async batch() {
+      return [];
+    },
+  };
+  return db;
+}
+
+test("a caption for a named document lands on that document's row and on the legacy row only if it is the same document's", async () => {
+  const db = recordingDb();
+  await writeUnitDescription(db as any, "u:fig-1", "A load cell.", R60.doc_id);
+  assert.equal(db.writes.length, 2);
+  assert.match(db.writes[0].sql, /unit_payloads_doc/);
+  assert.deepEqual(db.writes[0].binds, ["A load cell.", "u:fig-1", R60.doc_id]);
+  assert.match(db.writes[1].sql, /unit_payloads SET payload/);
+  assert.match(db.writes[1].sql, /\(?3 IS NULL OR doc_id = \?3\)/);
+  assert.deepEqual(db.writes[1].binds, ["A load cell.", "u:fig-1", R60.doc_id]);
+});
+
+test("a caption for a bare unit id keeps the by-id write; a missing document table never blocks the legacy write", async () => {
+  const bare = recordingDb();
+  await writeUnitDescription(bare as any, "u:fig-1", "A load cell.");
+  assert.equal(bare.writes.length, 1);
+  assert.deepEqual(bare.writes[0].binds, ["A load cell.", "u:fig-1", null]);
+  const noDocTable = recordingDb({ docTableMissing: true });
+  await writeUnitDescription(noDocTable as any, "u:fig-1", "A load cell.", R60.doc_id);
+  assert.equal(noDocTable.writes.length, 1);
+  assert.match(noDocTable.writes[0].sql, /unit_payloads SET payload/);
 });
