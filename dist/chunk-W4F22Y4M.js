@@ -1,11 +1,11 @@
 import {
   embed,
   rerank
-} from "./chunk-AVNHVFEB.js";
+} from "./chunk-VGBZYYVH.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-GJQT4IMD.js";
+} from "./chunk-M4OCMIWU.js";
 import {
   DATASETS,
   LIMITS,
@@ -17,7 +17,7 @@ import {
   roleModel,
   sha256Hex,
   today
-} from "./chunk-22WB6IVC.js";
+} from "./chunk-5Y3CDK64.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -23337,11 +23337,96 @@ var diversity = {
 };
 
 // workers/worker_public/src/stages/typedPin.ts
+var UNIT_COLS = "id, doc_id, docidentifier, doctype, doc_number, edition, language, clause_anchor, clause_title, status, superseded_by, corpus, tier, text, unit_id, block";
+var OBJECT_SEEKING = /\b(minimum|maximum|min|max|least|lowest|highest|numbers?|counts?|values?|limits?|ranges?|mpe|errors?|intervals?|tiers?|tables?|figures?|formulas?|equations?)\b|how many/i;
+var LABEL_STOP = /* @__PURE__ */ new Set([
+  "the",
+  "and",
+  "for",
+  "per",
+  "with",
+  "from",
+  "into",
+  "that",
+  "this",
+  "what",
+  "which",
+  "according",
+  "does",
+  "are",
+  "how",
+  "why",
+  "when",
+  "where",
+  "who",
+  "its",
+  "their",
+  "there",
+  "about",
+  "between",
+  "across",
+  "after",
+  "before",
+  "not",
+  "can",
+  "must",
+  "shall",
+  "has",
+  "have",
+  "had",
+  "was",
+  "were",
+  "will",
+  "would",
+  "should"
+]);
+function labelText(h) {
+  const t = h.text.toLowerCase();
+  const cols = /columns:(.*?)(?:; row:|$)/s.exec(t)?.[1] ?? "";
+  const rows = [...t.matchAll(/(?:^|; )row: ([^|]+)/g)].map((m) => m[1]).join(" ");
+  return `${h.metadata.clause_title ?? ""} ${cols} ${rows}`.toLowerCase();
+}
+function clauseKeyOf(h) {
+  const m = /^u:sec-(.+)$/.exec(String(h.metadata.unit_id ?? ""));
+  const key = m ? m[1] : String(h.metadata.clause_anchor ?? "");
+  return /^(\d+|[A-Z])(\.\d+)*[A-Z]?$/.test(key) ? key : "";
+}
+var isProse = (h) => !h.metadata.section_summary && (!h.metadata.unit_id || h.metadata.block === "clause" || !h.metadata.block);
+async function siblingUnits(env, prose) {
+  if (!env.DB || !prose.length) return [];
+  const found = await Promise.all(
+    prose.map(async (h) => {
+      const docId = String(h.metadata.doc_id ?? "");
+      const key = clauseKeyOf(h);
+      if (!docId || !key) return [];
+      try {
+        const res = await env.DB.prepare(
+          `SELECT ${UNIT_COLS} FROM chunks WHERE doc_id = ?1 AND clause_anchor = ?2 AND block IN ('table','figure','formula') AND unit_id != '' LIMIT 8`
+        ).bind(docId, key).all();
+        return (res.results ?? []).map(
+          (r) => ({
+            id: String(r.id),
+            // it arrives through a ranked passage, like a descent child
+            score: h.score * THRESHOLDS.sectionDescentDiscount,
+            metadata: r,
+            text: String(r.text ?? "")
+          })
+        );
+      } catch {
+        return [];
+      }
+    })
+  );
+  const out = [];
+  for (const list of found) for (const h of list) if (!out.some((x) => x.id === h.id)) out.push(h);
+  return out;
+}
 function pickTypedChunk(query, candidates, ranked) {
   if (!candidates.length) return null;
   const pool = candidates;
   const q = query.toLowerCase();
   const terms = q.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((t) => t.length > 2);
+  const labelTerms = OBJECT_SEEKING.test(q) ? terms.filter((t) => !LABEL_STOP.has(t)) : [];
   const typeBonus = {};
   if (/\bfig(ure)?s?\b/.test(q)) typeBonus.figure = 1;
   if (/\btables?\b/.test(q)) typeBonus.table = 1;
@@ -23360,6 +23445,10 @@ function pickTypedChunk(query, candidates, ranked) {
     const filled = cells.filter((x) => x.length > 0).length;
     const density = cells.length ? filled / cells.length : 0;
     score += density * 2;
+    if (labelTerms.length) {
+      const labels = labelText(h);
+      for (const t of labelTerms) if (labels.includes(t)) score += THRESHOLDS.typedLabelWeight;
+    }
     if (score > bestScore) {
       bestScore = score;
       best = h;
@@ -23384,7 +23473,23 @@ var typedPin = {
     const base = (dn) => String(dn ?? "").split("-")[0];
     const sameDocTyped = (h) => !!h.metadata.unit_id && !!h.metadata.block && pinFamilies.has(base(h.metadata.doc_number));
     {
-      const typed = pickTypedChunk(query, hits.filter(sameDocTyped), hits);
+      let pool = hits.filter(sameDocTyped);
+      const fromClause = /* @__PURE__ */ new Set();
+      if (OBJECT_SEEKING.test(query.toLowerCase())) {
+        const prose = hits.filter((h) => isProse(h) && pinFamilies.has(base(h.metadata.doc_number))).slice(0, THRESHOLDS.typedSiblingProse);
+        const siblings = (await siblingUnits(env, prose)).filter(
+          (x) => !pool.some((h) => h.id === x.id) && !c.finalHits.some((h) => h.id === x.id)
+        );
+        if (siblings.length) {
+          pool = [...pool, ...siblings];
+          for (const x of siblings) fromClause.add(x.id);
+          console.log(
+            "typed pin: clause completion \u2014",
+            siblings.map((x) => `${x.metadata.docidentifier} \xA7${x.metadata.clause_anchor} (${x.metadata.block})`).join(", ")
+          );
+        }
+      }
+      const typed = pickTypedChunk(query, pool, hits);
       const hardScope = !!pinFamily;
       const overlap2 = (() => {
         if (!typed || hardScope) return Infinity;
@@ -23395,7 +23500,7 @@ var typedPin = {
       const tableExempt = typed?.metadata.block === "table";
       if (typed && (overlap2 >= 3 || tableExempt) && !c.finalHits.some((h) => h.id === typed.id)) {
         c.finalHits = [...c.finalHits.slice(0, LIMITS.rerankKeep - 1), typed];
-        console.log("typed pin:", typed.metadata.docidentifier, "\xA7", typed.metadata.clause_anchor, `(${typed.metadata.block})${hardScope ? "" : " [glossary families]"}`);
+        console.log("typed pin:", typed.metadata.docidentifier, "\xA7", typed.metadata.clause_anchor, `(${typed.metadata.block})${fromClause.has(typed.id) ? " [clause sibling]" : ""}${hardScope ? "" : " [glossary families]"}`);
         const anchor = typed.metadata.clause_anchor;
         const docId = typed.metadata.doc_id;
         const parentPresent = c.finalHits.some(
@@ -23404,7 +23509,7 @@ var typedPin = {
         if (anchor && docId && !parentPresent && env.DB) {
           try {
             const res = await env.DB.prepare(
-              "SELECT id, doc_id, docidentifier, doctype, doc_number, edition, language, clause_anchor, clause_title, status, superseded_by, corpus, tier, text, unit_id, block FROM chunks WHERE doc_id = ?1 AND clause_anchor = ?2 AND (unit_id IS NULL OR unit_id = '') LIMIT 2"
+              `SELECT ${UNIT_COLS} FROM chunks WHERE doc_id = ?1 AND clause_anchor = ?2 AND (unit_id IS NULL OR unit_id = '') LIMIT 2`
             ).bind(docId, anchor).all();
             const row = (res.results ?? [])[0];
             if (row && !c.finalHits.some((h) => h.id === String(row.id))) {

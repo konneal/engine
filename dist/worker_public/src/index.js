@@ -9,16 +9,16 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-SWCKO4OB.js";
+} from "../../chunk-ZPNYAANP.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
   bindModelNode,
   modelGroundingBlock
-} from "../../chunk-ECNBEZGK.js";
+} from "../../chunk-NHNCW6KQ.js";
 import {
   handleSearch
-} from "../../chunk-CW6J3HTM.js";
+} from "../../chunk-UDHM3G5N.js";
 import {
   buildMessages,
   citations,
@@ -43,11 +43,11 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-3SGGVZZ4.js";
+} from "../../chunk-W4F22Y4M.js";
 import {
   embed,
   generateOnce
-} from "../../chunk-AVNHVFEB.js";
+} from "../../chunk-VGBZYYVH.js";
 import {
   authenticate,
   corsHeaders,
@@ -56,14 +56,14 @@ import {
   readJson,
   validateQuery,
   withCors
-} from "../../chunk-GJQT4IMD.js";
+} from "../../chunk-M4OCMIWU.js";
 import {
   canonicalRefusal
 } from "../../chunk-ETLSWSZ7.js";
 import {
   entitlementScope,
   standardKeysFrom
-} from "../../chunk-7YMIUTPY.js";
+} from "../../chunk-J4UAO5XI.js";
 import {
   LIMITS,
   MODELS,
@@ -74,7 +74,7 @@ import {
   roleModel,
   sha256Hex,
   today
-} from "../../chunk-22WB6IVC.js";
+} from "../../chunk-5Y3CDK64.js";
 import {
   P,
   setProfile
@@ -1184,13 +1184,13 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       // stream:false forces the JSON lane (anon defaults to SSE)
       body: JSON.stringify({ ...args, stream: false })
     });
-    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-7GKMDWVB.js");
+    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-LOQBTAFQ.js");
     let payload;
     if (TOOLS_REGISTRY2.some((t) => t.name === name && t.audiences.includes("mcp"))) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-WKHYCVT5.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-KIN474QS.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-Q63SLXRD.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-7ANUZAYL.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });

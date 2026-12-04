@@ -125,6 +125,19 @@ export declare const THRESHOLDS: {
     /** Section-descent child discount — children fetched from a ranked
      *  depth-1 summary enter discounted. */
     readonly sectionDescentDiscount: 0.8;
+    /** Typed-pin label weight — for an object-seeking question (a stated
+     *  value, a named table/figure/formula) a query term met in a unit's
+     *  LABELS (caption, column headers, row labels) is worth this many
+     *  body mentions. A blank report form mentions every term of the
+     *  question and holds no answer: measured 2026-12-05 on the R 60
+     *  family, the test-report symbol list scored 10 against the limits
+     *  table's 8 and was pinned — the gate lost the class-B value. */
+    readonly typedLabelWeight: 4;
+    /** Typed-pin clause completion — how many of the top-ranked prose
+     *  clauses have their typed siblings (table/figure/formula under the
+     *  same exact clause) fetched from D1, so the answering object is a
+     *  candidate even when no retrieval lane surfaced it. */
+    readonly typedSiblingProse: 5;
     /** History budget share — the fraction of the context budget the
      *  conversation slice may consume; older turns overflow into the
      *  compacted summary instead of starving the passages. */
