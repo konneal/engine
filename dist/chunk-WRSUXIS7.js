@@ -105,6 +105,7 @@ import {
   standardKeysFrom
 } from "./chunk-7YMIUTPY.js";
 import {
+  DATASETS,
   ESCALATION_DAILY_DEFAULT,
   LIMITS,
   MODELS,
@@ -2077,6 +2078,17 @@ function anchorWords(anchor) {
   return anchor.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 var singular = (w) => w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w;
+function platformCorporaOf(datasets) {
+  return datasets.filter((d) => (d.corpora ?? []).some((c) => /^smart-(ops|guides)$/.test(c))).flatMap((d) => [...d.corpora ?? []]);
+}
+function platformKnowledgeQuestion(query, ops, pool = [], datasets = []) {
+  const platformCorpora = platformCorporaOf(datasets);
+  if (!platformCorpora.length) return { knowledge: false, corpora: platformCorpora };
+  const objects = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP_WORDS.has(w)).map(singular);
+  const byName = isOperationIntent(query) && ops.matched.some((m) => anchorWords(m.anchor).map(singular).some((w) => objects.includes(w)));
+  const inPool = pool.some((h) => platformCorpora.includes(String(h.metadata?.corpus ?? "")));
+  return { knowledge: byName || inPool, corpora: platformCorpora };
+}
 function matchOperations(query, rows) {
   const q = query.toLowerCase();
   const stems = ACTION_STEMS.filter((s) => q.includes(s));
@@ -2628,7 +2640,7 @@ async function handleAsk(env, ctx, req, tier, key) {
     }
     let understanding = null;
     const answerCites = (t) => /\[[^\]]+\]/.test(t);
-    const refusalScope = (cited) => ({ cited, conversational: understanding?.intent === "conversational" });
+    const refusalScope = (cited) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge });
     let optimisticVec = null;
     let optimisticHits = [];
     const t0 = Date.now();
@@ -2774,11 +2786,14 @@ Certificates are issued per recommendation family \u2014 the register carries no
       }
     }
     const regNote = aggregateNoteText ?? (register ? [registerNote(register.rows), certificateLinks(register.rows)].filter(Boolean).join("\n") : void 0);
-    const ops = await operationsLane(env.DB, q2.query);
+    const platformCorpora = platformCorporaOf(DATASETS());
+    const ops = platformCorpora.length ? await operationsLane(env.DB, q2.query) : { matched: [] };
     const registerOwns = !!register?.rows?.length;
     const registerCitation = registerOwns ? [{ docidentifier: `${P().publisher.name}-CS certificate register`, corpus: "register" }] : [];
     const escalationCitation = () => escalatedDoc ? [{ docidentifier: `${escalatedDoc.docidentifier} (the complete publication)`, corpus: "escalated" }] : [];
-    if (understanding?.intent === "conversational") {
+    const platformQuestion = understanding?.intent === "conversational" ? platformKnowledgeQuestion(q2.query, ops, [], DATASETS()) : { knowledge: false, corpora: platformCorpora };
+    const conversational = understanding?.intent === "conversational" && !platformQuestion.knowledge;
+    if (conversational) {
       const queryHash2 = await sha256Hex(q2.query);
       const messages2 = [
         { role: "system", content: identityNote(!!member) },

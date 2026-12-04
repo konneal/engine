@@ -38,6 +38,46 @@ export function anchorWords(anchor: string): string[] {
 
 const singular = (w: string) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
 
+/** The platform-source corpora a deployment serves — the ones its
+ *  datasets name (the API plane, the guides). The operations lane and
+ *  the conversational yield both key on this: the SAME engine serves the
+ *  public origin, whose datasets name no platform corpus. */
+export function platformCorporaOf(datasets: readonly { corpora?: readonly string[] }[]): string[] {
+  return datasets.filter((d) => (d.corpora ?? []).some((c) => /^smart-(ops|guides)$/.test(c))).flatMap((d) => [...(d.corpora ?? [])]);
+}
+
+/** A platform-knowledge question the understanding step filed as
+ *  "conversational". On the operations origin the assistant's own
+ *  identity is "you answer questions about the platform's API
+ *  operations", so a question about the PLATFORM reads to the
+ *  classifier as a question about the SERVICE — measured 2026-12-04:
+ *  "Which platform operation updates an entity record?" came back
+ *  intent=conversational in 5 of 12 draws and the turn answered from
+ *  the identity prompt, no retrieval. The subject decides: the
+ *  deterministic operations lane matched an operation by name, or the
+ *  retrieval pool holds a passage from a platform-source corpus — the
+ *  indexed material answers it, so it is a knowledge question. Only the
+ *  operations lane's own NAME match counts (a verb-only match is the
+ *  lane's documented noise), and a service that indexes no platform
+ *  source never re-routes. Pure service questions ("who are you?",
+ *  "what can you do?") match no operation by name and hold no platform
+ *  passage — they stay conversational. */
+export function platformKnowledgeQuestion(
+  query: string,
+  ops: Pick<OperationsLane, "matched">,
+  pool: readonly { metadata?: { corpus?: string } }[] = [],
+  datasets: readonly { corpora?: readonly string[]; session?: boolean }[] = [],
+): { knowledge: boolean; corpora: string[] } {
+  const platformCorpora = platformCorporaOf(datasets);
+  if (!platformCorpora.length) return { knowledge: false, corpora: platformCorpora };
+  // an explicit operation question needs the lane's name match; a
+  // pool-derived re-route needs a platform passage actually in it
+  const objects = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP_WORDS.has(w)).map(singular);
+  const byName = isOperationIntent(query) && ops.matched.some((m) => anchorWords(m.anchor).map(singular).some((w) => objects.includes(w)));
+  const inPool = pool.some((h) => platformCorpora.includes(String(h.metadata?.corpus ?? "")));
+  return { knowledge: byName || inPool, corpora: platformCorpora };
+}
+
 export function matchOperations(query: string, rows: { anchor: string; text: string; docidentifier?: string }[]): { anchor: string; text: string; docidentifier?: string }[] {
   const q = query.toLowerCase();
   const stems = ACTION_STEMS.filter((s) => q.includes(s));
