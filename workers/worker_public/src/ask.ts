@@ -3,7 +3,7 @@
 // echo — everything between "request validated" and "response written".
 // index.ts routes here; this module owns the answer contract.
 
-import { LIMITS, MODELS, THRESHOLDS, num, sha256Hex, roleModel, answerEffort, requestEffort, effortBudget, generationSampling } from "./config";
+import { LIMITS, MODELS, THRESHOLDS, num, sha256Hex, roleModel, answerEffort, requestEffort, effortBudget, generationSampling, DATASETS } from "./config";
 import { portModelRunner } from "./env.ts";
 import { refCodec } from "./codecs";
 import { buildMessages, citations, fill, promptVars, retrieve, retrievalQuery, identityNote, splitHistory, listwiseRerank, refusalAnswer, Hit } from "./pipeline";
@@ -53,7 +53,7 @@ import { assembleDocument, verifyAnchors, escalationAllowed, chargeEscalation, e
 import { ESCALATION_DAILY_DEFAULT } from "./config";
 import { cfModelRunner, cfStore, cfVectorIndex } from "./ports/cloudflare/adapters";
 import { TOOL_DECLARATION, parseToolCall, runTool, toolNote } from "./tools";
-import { operationsLane } from "./operations.ts";
+import { operationsLane, platformCorporaOf, platformKnowledgeQuestion, type OperationsLane } from "./operations.ts";
 import { extractNameplate, nameplateRegisterQuery } from "./nameplate.ts";
 import { P } from "./profile.ts";
 import { toolNarration, intentPreamble, TOOL_NARRATION_NOTICE, INTENT_PREAMBLE_NOTICE } from "./answerGuards.ts";
@@ -726,7 +726,7 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   // refusal) — gating on usedHits left every refusal "cited" and the
   // wall dark through three deploys (2026-10-11)
   const answerCites = (t: string) => /\[[^\]]+\]/.test(t);
-  const refusalScope = (cited: boolean) => ({ cited, conversational: understanding?.intent === "conversational" });
+  const refusalScope = (cited: boolean) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge });
   // a query naming a model node (/req/…, /term/…) is node-SCOPED: its
   // ── Option C: optimistic parallel retrieval ──
   // The dense lane (folded-query embed + unfiltered Vectorize query) runs
@@ -932,7 +932,17 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   }
   const regNote = aggregateNoteText
     ?? (register ? [registerNote(register.rows), certificateLinks(register.rows)].filter(Boolean).join("\n") : undefined);
-  const ops = await operationsLane(env.DB, q.query);
+  // The operations catalog lane belongs to a deployment that serves the
+  // API plane: it runs only where the profile's datasets name a platform
+  // corpus (the operations origin). The same engine serves the public
+  // origin, whose datasets name none — there the lane's AUTHORITATIVE
+  // note and its citable operation passages must never enter the prompt
+  // (observed 2026-12-04, the moment the lane's rows returned to D1: the
+  // public origin began answering platform-operation questions).
+  const platformCorpora = platformCorporaOf(DATASETS());
+  const ops = platformCorpora.length
+    ? await operationsLane(env.DB, q.query)
+    : { matched: [] as OperationsLane["matched"] };
   // The register lane owns the answer surface when it holds rows — the
   // aggregate path's philosophy (the note answers the structure, the
   // model narrates) extended to the standing lane. Measured 2026-10-28:
@@ -953,13 +963,33 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
       ? [{ docidentifier: `${escalatedDoc.docidentifier} (the complete publication)`, corpus: "escalated" }]
       : [];
 
+  // A platform-knowledge question the understanding step filed as
+  // "conversational" takes the knowledge route instead (./operations
+  // platformKnowledgeQuestion): on the operations origin the assistant's
+  // identity is "you answer questions about the platform's API
+  // operations", so a question about the PLATFORM reads to the
+  // classifier as one about the SERVICE — measured 2026-12-04: the
+  // deploy smoke's "Which platform operation updates an entity record?"
+  // classified conversational in 5 of 12 draws and answered 1/6 from
+  // the identity prompt, no retrieval. The deterministic operations
+  // lane matching an operation BY NAME is the evidence the indexed
+  // material answers it; the matched operation rides the pool as a
+  // citable passage either way. Everything else keeps the classifier's
+  // verdict — this is a narrow yield, not a second classifier.
+  const platformQuestion = understanding?.intent === "conversational"
+    ? platformKnowledgeQuestion(q.query, ops, [], DATASETS())
+    : { knowledge: false, corpora: platformCorpora };
+  // the refusal scope and the read echo report the route the turn
+  // actually took
+  const conversational = understanding?.intent === "conversational" && !platformQuestion.knowledge;
+
   // Conversational route, decided by query UNDERSTANDING (any language, any
   // phrasing) — not string matching. No retrieval: nothing in the corpus
   // answers "who are you". The model speaks for itself from the service
   // facts in identityNote (composed from the DATASETS catalog). A declared
   // context is honestly NOT applied here (nothing grounds a conversational
   // turn) — the echo reports none.
-  if (understanding?.intent === "conversational") {
+  if (conversational) {
     const queryHash = await sha256Hex(q.query);
     const messages = [
       { role: "system", content: identityNote(!!member) },

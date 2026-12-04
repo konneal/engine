@@ -3,6 +3,40 @@ export declare function isOperationIntent(query: string): boolean;
  *  entity record" must reach putEntityRecord even when its description
  *  words the action differently ("replaces the stored…"). */
 export declare function anchorWords(anchor: string): string[];
+/** The platform-source corpora a deployment serves — the ones its
+ *  datasets name (the API plane, the guides). The operations lane and
+ *  the conversational yield both key on this: the SAME engine serves the
+ *  public origin, whose datasets name no platform corpus. */
+export declare function platformCorporaOf(datasets: readonly {
+    corpora?: readonly string[];
+}[]): string[];
+/** A platform-knowledge question the understanding step filed as
+ *  "conversational". On the operations origin the assistant's own
+ *  identity is "you answer questions about the platform's API
+ *  operations", so a question about the PLATFORM reads to the
+ *  classifier as a question about the SERVICE — measured 2026-12-04:
+ *  "Which platform operation updates an entity record?" came back
+ *  intent=conversational in 5 of 12 draws and the turn answered from
+ *  the identity prompt, no retrieval. The subject decides: the
+ *  deterministic operations lane matched an operation by name, or the
+ *  retrieval pool holds a passage from a platform-source corpus — the
+ *  indexed material answers it, so it is a knowledge question. Only the
+ *  operations lane's own NAME match counts (a verb-only match is the
+ *  lane's documented noise), and a service that indexes no platform
+ *  source never re-routes. Pure service questions ("who are you?",
+ *  "what can you do?") match no operation by name and hold no platform
+ *  passage — they stay conversational. */
+export declare function platformKnowledgeQuestion(query: string, ops: Pick<OperationsLane, "matched">, pool?: readonly {
+    metadata?: {
+        corpus?: string;
+    };
+}[], datasets?: readonly {
+    corpora?: readonly string[];
+    session?: boolean;
+}[]): {
+    knowledge: boolean;
+    corpora: string[];
+};
 export declare function matchOperations(query: string, rows: {
     anchor: string;
     text: string;
