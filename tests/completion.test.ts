@@ -7,13 +7,18 @@ import { completeFigures } from "../workers/worker_public/src/completion.ts";
 
 const stubDb = (rows: Record<string, any>) => ({
   prepare(sql: string) {
-    const ids = [...sql.matchAll(/\?\d/g)].length ? [] : [];
     return {
       bind: (...args: string[]) => ({
         all: async () => ({
           results: args
             .filter((a) => rows[a])
-            .map((a) => ({ unit_id: a, payload: rows[a].payload ?? "{}" })),
+            .map((a) => ({
+              unit_id: a,
+              doc_id: rows[a].doc_id ?? null,
+              docidentifier: rows[a].docidentifier ?? null,
+              type: rows[a].type ?? "figure",
+              payload: rows[a].payload ?? "{}",
+            })),
         }),
       }),
     };
@@ -56,7 +61,7 @@ test("figure completion: prose 'Figure 3' resolves within the used publications 
   const rows: Record<string, any> = { "u:fig-3": {}, "u:fig-7": {} };
   const db = {
     prepare(sql: string) {
-      const isFamilyScan = sql.includes("type = 'figure' AND docidentifier");
+      const isFamilyScan = /AND docidentifier LIKE/.test(sql);
       return {
         bind: (...args: string[]) => ({
           all: async () => ({
@@ -82,7 +87,7 @@ test("figure completion: a figure-SEEKING question completes with the used figur
   // the MKO typed units carry UUID ids — no fig-N the model could name;
   // the question asks what the figure shows, the figure grounded the
   // answer, the contract completes with THAT unit
-  const db = stubDb({ "u:_725ee6db-2eca-bc39-7e06-7396ba42d28b": {} });
+  const db = stubDb({ "u:_725ee6db-2eca-bc39-7e06-7396ba42d28b": { docidentifier: "OIML R 134-2" } });
   const used = [
     { metadata: { unit_id: "u:_725ee6db-2eca-bc39-7e06-7396ba42d28b", block: "figure", docidentifier: "OIML R 134-2", clause_anchor: "6.1.3.1" } },
     { metadata: { docidentifier: "OIML R 134-2" } },

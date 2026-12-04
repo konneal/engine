@@ -21,6 +21,7 @@ import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, refusalShaped } 
 import { docOverviewInstruction, docOverviewRefusal } from "./docOverview";
 import { contractV2, tableRetyped } from "./refs";
 import { completeTables, completeFigures } from "./completion";
+import { unitPayloadRows } from "./unitPayloads.ts";
 import { NO_CONTEXT, appliedContext, contextNote, namedDocumentIn, parseContext, resolveDocScope, syntheticUnderstanding } from "./context";
 import { liveDataConfig, liveTokenFor, opCfg, opTokenMember, resolveLiveAccount, type LiveRecord } from "./livedata";
 import { bindModelNode, bindConstraintByQuantities, licenseBoundaryNote, licenseBoundaryRefusal, licensedEntryForPackage, modelCitation, modelEcho, modelGroundingBlock, standardForDocNumber } from "./modelplane";
@@ -177,7 +178,9 @@ async function attachFigureImages(env: Env, messages: { role: string; content: a
   let figCaption = "";
   for (const h of figures) {
     try {
-      const row = await env.DB.prepare("SELECT payload FROM unit_payloads WHERE unit_id = ?1").bind(h.metadata.unit_id!).first<any>();
+      // the figure's payload is its OWN document's — the unit id alone is
+      // shared across the corpus's publications
+      const [row] = await unitPayloadRows(env.DB, [{ unit_id: h.metadata.unit_id!, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier }]);
       const payload = row ? JSON.parse(String(row.payload)) : {};
       const uri = typeof payload.uri === "string" ? payload.uri : "";
       // the producer's caption first; the caption LANE's output (a
@@ -1517,19 +1520,24 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   // model has words for the drawing and a reason to cite the unit —
   // one batched D1 read per turn that retrieved figures, fail-open
   {
-    const figs = retrieved.hits.filter((h: Hit) => (h.metadata as any).block === "figure" && (h.metadata as any).unit_id);
+    const figs = retrieved.hits.filter((h: Hit) => (h.metadata as any).block === "figure" && (h.metadata as any).unit_id).slice(0, 20);
     if (figs.length) {
       try {
-        const ids = [...new Set(figs.map((h: Hit) => String((h.metadata as any).unit_id)))].slice(0, 20);
-        const ph = ids.map((_, i) => `?${i + 1}`).join(",");
-        const res = await env.DB.prepare(
-          `SELECT unit_id, json_extract(payload,'$.description') AS d FROM unit_payloads WHERE unit_id IN (${ph})`,
-        ).bind(...ids).all<{ unit_id: string; d: string | null }>();
-        const byId = new Map((res.results ?? []).map((r) => [r.unit_id, r.d]));
-        for (const h of figs) {
-          const d = byId.get(String((h.metadata as any).unit_id));
-          if (d) (h.metadata as any).figure_description = String(d).slice(0, 600);
-        }
+        // each figure's caption is read within its own document
+        const rows = await unitPayloadRows(
+          env.DB,
+          figs.map((h: Hit) => ({ unit_id: String((h.metadata as any).unit_id), doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier })),
+        );
+        rows.forEach((row, i) => {
+          if (!row) return;
+          let d: unknown;
+          try {
+            d = JSON.parse(String(row.payload))?.description;
+          } catch {
+            return;
+          }
+          if (typeof d === "string" && d.trim()) (figs[i].metadata as any).figure_description = d.slice(0, 600);
+        });
       } catch { /* the caption is additive — the passage serves without it */ }
     }
   }

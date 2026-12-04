@@ -1,6 +1,7 @@
 import {
-  embed
-} from "./chunk-VGBZYYVH.js";
+  embed,
+  unitPayloadRows
+} from "./chunk-QYNFNOKE.js";
 import {
   standardKeysFrom
 } from "./chunk-J4UAO5XI.js";
@@ -43,33 +44,26 @@ function sanitizeRefs(text, available) {
   });
   return { text: out, dropped };
 }
-async function resolveBlocks(db, refs) {
+async function resolveBlocks(db, refs, docs) {
   if (!refs.length) return [];
   const uniq = [...new Set(refs)].slice(0, 12);
+  const keys = uniq.map((id) => docs?.get(id) ?? { unit_id: id });
   const blocks = [];
-  for (let i = 0; i < uniq.length; i += 20) {
-    const batch = uniq.slice(i, i + 20);
-    const placeholders = batch.map((_, n) => `?${n + 1}`).join(",");
+  for (const r of await unitPayloadRows(db, keys)) {
+    if (!r) continue;
+    let payload = {};
     try {
-      const res = await db.prepare(`SELECT unit_id, type, docidentifier, edition, payload FROM unit_payloads WHERE unit_id IN (${placeholders})`).bind(...batch).all();
-      for (const r of res.results) {
-        let payload = {};
-        try {
-          payload = JSON.parse(String(r.payload));
-        } catch {
-          continue;
-        }
-        blocks.push({
-          unit_id: String(r.unit_id),
-          type: String(r.type),
-          docidentifier: String(r.docidentifier ?? ""),
-          edition: r.edition ? String(r.edition) : void 0,
-          payload
-        });
-      }
-    } catch (e) {
-      console.log("resolveBlocks failed:", String(e).slice(0, 150));
+      payload = JSON.parse(String(r.payload));
+    } catch {
+      continue;
     }
+    blocks.push({
+      unit_id: String(r.unit_id),
+      type: String(r.type),
+      docidentifier: String(r.docidentifier ?? ""),
+      edition: r.edition ? String(r.edition) : void 0,
+      payload
+    });
   }
   return blocks;
 }
@@ -78,7 +72,12 @@ async function contractV2(db, answer, usedHits) {
   const { text, dropped } = sanitizeRefs(answer, available);
   if (dropped.length) console.log("refs: dropped", dropped.length, "invalid (not in passages)");
   const refs = parseRefs(text);
-  const blocks = await resolveBlocks(db, refs);
+  const docs = /* @__PURE__ */ new Map();
+  for (const h of usedHits) {
+    const u = h.metadata?.unit_id;
+    if (u && !docs.has(u)) docs.set(u, { unit_id: u, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier });
+  }
+  const blocks = await resolveBlocks(db, refs, docs);
   return { text, blocks, dropped };
 }
 function tableRetyped(text, availableTable) {

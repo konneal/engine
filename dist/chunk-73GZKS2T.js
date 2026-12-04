@@ -1,7 +1,8 @@
 import {
   embed,
-  rerank
-} from "./chunk-VGBZYYVH.js";
+  rerank,
+  unitPayloadRows
+} from "./chunk-QYNFNOKE.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
@@ -22976,12 +22977,19 @@ var vlmFigureRerank = {
     const figures = c.finalHits.filter((h) => h.metadata.block === "figure" && h.metadata.unit_id).slice(0, 3);
     if (!figures.length) return;
     try {
-      const ids = figures.map((h) => String(h.metadata.unit_id));
-      const ph = ids.map((_, i) => `?${i + 1}`).join(",");
-      const rows = await portStore(c.env).prepare(
-        `SELECT unit_id, json_extract(payload,'$.uri') AS uri FROM unit_payloads WHERE unit_id IN (${ph})`
-      ).bind(...ids).all();
-      const uris = new Map((rows.results ?? []).map((r) => [r.unit_id, r.uri]));
+      const rows = await unitPayloadRows(
+        portStore(c.env),
+        figures.map((h) => ({ unit_id: String(h.metadata.unit_id), doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier }))
+      );
+      const uris = /* @__PURE__ */ new Map();
+      rows.forEach((row, i) => {
+        if (!row) return;
+        try {
+          const uri = JSON.parse(String(row.payload))?.uri;
+          if (typeof uri === "string") uris.set(String(figures[i].metadata.unit_id), uri);
+        } catch {
+        }
+      });
       const content = [
         {
           type: "text",

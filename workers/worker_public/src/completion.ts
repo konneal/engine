@@ -14,6 +14,7 @@
 // Additive throughout: any failure returns what it has.
 import type { StoreQuery } from "./ports/store.ts";
 import { resolveBlocks, type ResolvedBlock } from "./refs.ts";
+import { publicationUnitRows, type UnitKey } from "./unitPayloads.ts";
 import type { Hit } from "./pipeline.ts";
 
 export async function completeTables(
@@ -31,16 +32,14 @@ export async function completeTables(
     const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
-      const rows = await db
-        .prepare("SELECT unit_id, payload FROM unit_payloads WHERE type = 'table' AND docidentifier LIKE ?1 LIMIT 8")
-        .bind(`%${base}%`)
-        .all<{ unit_id: string; payload: string }>();
-      for (const r of rows.results ?? []) {
+      const rows = await publicationUnitRows(db, "table", `%${base}%`, 8);
+      for (const r of rows) {
         const tableNums = new Set((String(r.payload).match(/\d[\d ,.]{1,8}\d/g) ?? []).map((x) => x.replace(/[ ,.]/g, "")));
         let hits = 0;
         for (const n of answerNums) if (tableNums.has(n)) hits++;
         if (hits >= 1) {
-          const resolved = await resolveBlocks(db, [r.unit_id]);
+          // the table resolves within its own document — the unit id alone is shared across publications
+          const resolved = await resolveBlocks(db, [r.unit_id], new Map([[r.unit_id, { unit_id: r.unit_id, doc_id: r.doc_id, docidentifier: r.docidentifier }]]));
           blocks.push(...resolved);
           console.log("contract D1 completion: table", r.unit_id, "in", base, "—", hits, "matching values");
           break;
@@ -68,6 +67,8 @@ export async function completeFigures(
   const unitForm = (answer.match(/u:fig[\w.-]*/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   const bareForm = (answer.match(/\bfig-[\w.-]+\b/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   let mentioned = [...new Set([...unitForm, ...bareForm.map((x) => (x.startsWith("u:") ? x : "u:" + x))])].slice(0, 6);
+  // the document behind each mentioned unit — a unit id is shared across publications, so a block resolves within the document that named it
+  const docOf = new Map<string, UnitKey>();
   // natural prose names figures without any identifier at all — "Figure 3
   // of R 60-2 shows…" (the #172 residual): resolve those by number within
   // the publications the answer used, never across the corpus at large
@@ -83,7 +84,10 @@ export async function completeFigures(
   // a hope that the model names an unnameable id
   if (query && /\bfig(ure|s)?\b/i.test(query)) {
     for (const h of used.slice(0, 12)) {
-      if (h.metadata.unit_id && h.metadata.block === "figure") mentioned.push(h.metadata.unit_id);
+      if (h.metadata.unit_id && h.metadata.block === "figure") {
+        mentioned.push(h.metadata.unit_id);
+        if (!docOf.has(h.metadata.unit_id)) docOf.set(h.metadata.unit_id, { unit_id: h.metadata.unit_id, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier });
+      }
     }
     mentioned = [...new Set(mentioned)].slice(0, 6);
   }
@@ -91,13 +95,13 @@ export async function completeFigures(
     const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
-      const rows = await db
-        .prepare("SELECT unit_id FROM unit_payloads WHERE type = 'figure' AND docidentifier LIKE ?1 LIMIT 24")
-        .bind(`%${base}%`)
-        .all<{ unit_id: string }>();
-      for (const r of rows.results ?? []) {
+      const rows = await publicationUnitRows(db, "figure", `%${base}%`, 24);
+      for (const r of rows) {
         const m = r.unit_id.match(/fig-?([0-9]{1,2}[a-z]?)/i);
-        if (m && proseNums.has(m[1].toLowerCase())) mentioned.push(r.unit_id);
+        if (m && proseNums.has(m[1].toLowerCase())) {
+          mentioned.push(r.unit_id);
+          if (!docOf.has(r.unit_id)) docOf.set(r.unit_id, { unit_id: r.unit_id, doc_id: r.doc_id, docidentifier: r.docidentifier });
+        }
       }
     }
     mentioned = [...new Set(mentioned)].slice(0, 6);
@@ -105,7 +109,7 @@ export async function completeFigures(
   const have = new Set(alreadyAttached.map((b) => b.unit_id));
   const missing = mentioned.filter((id) => !have.has(id));
   if (!missing.length) return [];
-  const figs = await resolveBlocks(db, missing);
+  const figs = await resolveBlocks(db, missing, docOf);
   if (figs.length) console.log("figure completion:", figs.map((b) => b.unit_id).join(", "), "attached from D1");
   return figs;
 }
