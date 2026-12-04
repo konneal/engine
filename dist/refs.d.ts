@@ -1,4 +1,5 @@
 import type { StoreQuery } from "./ports/store.ts";
+import { type UnitKey } from "./unitPayloads.ts";
 export interface ResolvedBlock {
     unit_id: string;
     type: string;
@@ -20,14 +21,18 @@ export declare function sanitizeRefs(text: string, available: ReadonlySet<string
     text: string;
     dropped: string[];
 };
-/** Resolve validated refs to producer payloads from D1 (unit_payloads).
- *  Unknown-to-D1 ids are skipped — a ref without a payload renders as a
- *  plain token, never as fabricated data. */
-export declare function resolveBlocks(db: StoreQuery, refs: string[]): Promise<ResolvedBlock[]>;
+/** Resolve validated refs to producer payloads from D1. A ref is tied to
+ *  the document of the passage that carried the unit (`docs`): the same
+ *  unit id lives in many publications, and another document's payload is
+ *  never rendered in its place. Unknown-to-D1 ids are skipped — a ref
+ *  without a payload renders as a plain token, never as fabricated data. */
+export declare function resolveBlocks(db: StoreQuery, refs: string[], docs?: ReadonlyMap<string, UnitKey>): Promise<ResolvedBlock[]>;
 /** One pass: validate + resolve + strip invalid tokens. */
 export declare function contractV2(db: StoreQuery, answer: string, usedHits: ReadonlyArray<{
     metadata: {
         unit_id?: string | undefined;
+        doc_id?: string | undefined;
+        docidentifier?: string | undefined;
     };
 }>): Promise<{
     text: string;

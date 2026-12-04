@@ -33,7 +33,7 @@ import {
   tableRetyped,
   toolNote,
   verdictNote
-} from "./chunk-NHNCW6KQ.js";
+} from "./chunk-UZHUND67.js";
 import {
   NO_CONTEXT,
   STAGE_NAMES,
@@ -77,13 +77,15 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-W4F22Y4M.js";
+} from "./chunk-73GZKS2T.js";
 import {
   CAPACITY_PAUSE_MS,
   embed,
   generateOnce,
-  isCapacityError
-} from "./chunk-VGBZYYVH.js";
+  isCapacityError,
+  publicationUnitRows,
+  unitPayloadRows
+} from "./chunk-QYNFNOKE.js";
 import {
   corsHeaders,
   err,
@@ -499,13 +501,13 @@ async function completeTables(db, answer, used) {
     const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
-      const rows = await db.prepare("SELECT unit_id, payload FROM unit_payloads WHERE type = 'table' AND docidentifier LIKE ?1 LIMIT 8").bind(`%${base}%`).all();
-      for (const r of rows.results ?? []) {
+      const rows = await publicationUnitRows(db, "table", `%${base}%`, 8);
+      for (const r of rows) {
         const tableNums = new Set((String(r.payload).match(/\d[\d ,.]{1,8}\d/g) ?? []).map((x) => x.replace(/[ ,.]/g, "")));
         let hits = 0;
         for (const n of answerNums) if (tableNums.has(n)) hits++;
         if (hits >= 1) {
-          const resolved = await resolveBlocks(db, [r.unit_id]);
+          const resolved = await resolveBlocks(db, [r.unit_id], /* @__PURE__ */ new Map([[r.unit_id, { unit_id: r.unit_id, doc_id: r.doc_id, docidentifier: r.docidentifier }]]));
           blocks.push(...resolved);
           console.log("contract D1 completion: table", r.unit_id, "in", base, "\u2014", hits, "matching values");
           break;
@@ -521,12 +523,16 @@ async function completeFigures(db, answer, alreadyAttached, used = [], query) {
   const unitForm = (answer.match(/u:fig[\w.-]*/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   const bareForm = (answer.match(/\bfig-[\w.-]+\b/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   let mentioned = [.../* @__PURE__ */ new Set([...unitForm, ...bareForm.map((x) => x.startsWith("u:") ? x : "u:" + x)])].slice(0, 6);
+  const docOf = /* @__PURE__ */ new Map();
   const proseNums = new Set(
     (answer.match(/\bFig(?:ure|\.)s?\s*([0-9]{1,2}[a-z]?)/g) ?? []).map((x) => x.replace(/\bFig(?:ure|\.)s?\s*/i, "").toLowerCase())
   );
   if (query && /\bfig(ure|s)?\b/i.test(query)) {
     for (const h of used.slice(0, 12)) {
-      if (h.metadata.unit_id && h.metadata.block === "figure") mentioned.push(h.metadata.unit_id);
+      if (h.metadata.unit_id && h.metadata.block === "figure") {
+        mentioned.push(h.metadata.unit_id);
+        if (!docOf.has(h.metadata.unit_id)) docOf.set(h.metadata.unit_id, { unit_id: h.metadata.unit_id, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier });
+      }
     }
     mentioned = [...new Set(mentioned)].slice(0, 6);
   }
@@ -534,10 +540,13 @@ async function completeFigures(db, answer, alreadyAttached, used = [], query) {
     const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
-      const rows = await db.prepare("SELECT unit_id FROM unit_payloads WHERE type = 'figure' AND docidentifier LIKE ?1 LIMIT 24").bind(`%${base}%`).all();
-      for (const r of rows.results ?? []) {
+      const rows = await publicationUnitRows(db, "figure", `%${base}%`, 24);
+      for (const r of rows) {
         const m = r.unit_id.match(/fig-?([0-9]{1,2}[a-z]?)/i);
-        if (m && proseNums.has(m[1].toLowerCase())) mentioned.push(r.unit_id);
+        if (m && proseNums.has(m[1].toLowerCase())) {
+          mentioned.push(r.unit_id);
+          if (!docOf.has(r.unit_id)) docOf.set(r.unit_id, { unit_id: r.unit_id, doc_id: r.doc_id, docidentifier: r.docidentifier });
+        }
       }
     }
     mentioned = [...new Set(mentioned)].slice(0, 6);
@@ -545,7 +554,7 @@ async function completeFigures(db, answer, alreadyAttached, used = [], query) {
   const have = new Set(alreadyAttached.map((b) => b.unit_id));
   const missing = mentioned.filter((id) => !have.has(id));
   if (!missing.length) return [];
-  const figs = await resolveBlocks(db, missing);
+  const figs = await resolveBlocks(db, missing, docOf);
   if (figs.length) console.log("figure completion:", figs.map((b) => b.unit_id).join(", "), "attached from D1");
   return figs;
 }
@@ -2305,7 +2314,7 @@ async function attachFigureImages(env, messages, usedHits, query) {
   let figCaption = "";
   for (const h of figures) {
     try {
-      const row = await env.DB.prepare("SELECT payload FROM unit_payloads WHERE unit_id = ?1").bind(h.metadata.unit_id).first();
+      const [row] = await unitPayloadRows(env.DB, [{ unit_id: h.metadata.unit_id, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier }]);
       const payload = row ? JSON.parse(String(row.payload)) : {};
       const uri = typeof payload.uri === "string" ? payload.uri : "";
       if (typeof payload.caption === "string" && payload.caption.trim()) figCaption = payload.caption.trim();
@@ -3149,19 +3158,23 @@ Answer account questions from these records ONLY: name the record when you use i
       return finishLine("Search is briefly busy \u2014 please retry in a moment.");
     }
     {
-      const figs = retrieved.hits.filter((h) => h.metadata.block === "figure" && h.metadata.unit_id);
+      const figs = retrieved.hits.filter((h) => h.metadata.block === "figure" && h.metadata.unit_id).slice(0, 20);
       if (figs.length) {
         try {
-          const ids = [...new Set(figs.map((h) => String(h.metadata.unit_id)))].slice(0, 20);
-          const ph = ids.map((_, i) => `?${i + 1}`).join(",");
-          const res = await env.DB.prepare(
-            `SELECT unit_id, json_extract(payload,'$.description') AS d FROM unit_payloads WHERE unit_id IN (${ph})`
-          ).bind(...ids).all();
-          const byId = new Map((res.results ?? []).map((r) => [r.unit_id, r.d]));
-          for (const h of figs) {
-            const d = byId.get(String(h.metadata.unit_id));
-            if (d) h.metadata.figure_description = String(d).slice(0, 600);
-          }
+          const rows = await unitPayloadRows(
+            env.DB,
+            figs.map((h) => ({ unit_id: String(h.metadata.unit_id), doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier }))
+          );
+          rows.forEach((row, i) => {
+            if (!row) return;
+            let d;
+            try {
+              d = JSON.parse(String(row.payload))?.description;
+            } catch {
+              return;
+            }
+            if (typeof d === "string" && d.trim()) figs[i].metadata.figure_description = d.slice(0, 600);
+          });
         } catch {
         }
       }

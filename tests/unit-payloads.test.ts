@@ -1,0 +1,134 @@
+// Typed-unit payloads are per DOCUMENT (engine 0.2.193). The legacy
+// unit_payloads table is keyed by unit_id alone and a unit id is unique
+// only within its publication — eleven carry a u:table-1 — so every MKO
+// load overwrote the earlier documents' payloads. Observed live
+// 2026-12-05: an answer citing OIML R 60-1 §5.1.2 Table 1 (the n_LC
+// limits) rendered OIML R 91-2's influence-factors table under it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { unitPayloadRows, publicationUnitRows } from "../workers/worker_public/src/unitPayloads.ts";
+import { contractV2, resolveBlocks } from "../workers/worker_public/src/refs.ts";
+import type { StoreQuery } from "../workers/worker_public/src/ports/store.ts";
+
+type Row = { unit_id: string; doc_id: string | null; type: string; docidentifier: string | null; edition: string | null; payload: string };
+
+const LIMITS =
+  '{"caption": "Maximum number of load cell verification intervals according to accuracy class", "columns": [{"label": "Class B"}], "rows": ["Lower limit | 5000"]}';
+const FACTORS = '{"caption": "Climatic and mechanical influence factors and disturbances", "columns": [{"label": "#"}], "rows": ["1 | Dry heat"]}';
+
+const R60 = { doc_id: "mko:oiml-r-60-1", docidentifier: "OIML R 60-1", edition: "2021" };
+const R91 = { doc_id: "mko:oiml-r-91-2", docidentifier: "OIML R 91-2", edition: "2022" };
+
+const docRows: Row[] = [
+  { unit_id: "u:table-1", ...R60, type: "table", payload: LIMITS },
+  { unit_id: "u:table-1", ...R91, type: "table", payload: FACTORS },
+  { unit_id: "u:table-2", ...R60, type: "table", payload: '{"caption": "Examples of load cell classification"}' },
+];
+// the legacy survivor: whichever document loaded LAST kept the id
+const legacyRows: Row[] = [
+  { unit_id: "u:table-1", ...R91, type: "table", payload: FACTORS },
+  { unit_id: "u:fig-1", ...R60, type: "figure", payload: '{"uri": "images/figure-1.svg", "description": "a load cell"}' },
+];
+
+function fakeDb(opts: { doc?: Row[]; legacy?: Row[] } = {}): StoreQuery & { queries: string[] } {
+  const queries: string[] = [];
+  const db: any = {
+    queries,
+    prepare(sql: string) {
+      queries.push(sql);
+      const table = sql.includes("unit_payloads_doc") ? "doc" : "legacy";
+      return {
+        bind(...values: unknown[]) {
+          return {
+            async all() {
+              if (table === "doc" && opts.doc === undefined) throw new Error("no such table: unit_payloads_doc");
+              const source = table === "doc" ? opts.doc ?? [] : opts.legacy ?? [];
+              if (/unit_id IN \(/.test(sql)) {
+                const ids = new Set(values.map(String));
+                return { results: source.filter((r) => ids.has(r.unit_id)).map((r) => ({ ...r })) };
+              }
+              const [type, pattern] = values.map(String);
+              const re = new RegExp("^" + pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*") + "$");
+              return { results: source.filter((r) => r.type === type && re.test(String(r.docidentifier ?? ""))).map((r) => ({ ...r })) };
+            },
+            async first() {
+              return (await this.all()).results[0] ?? null;
+            },
+            async run() {
+              return {};
+            },
+          };
+        },
+        async all() {
+          return this.bind().all();
+        },
+        async first() {
+          return this.bind().first();
+        },
+        async run() {
+          return {};
+        },
+      };
+    },
+    async batch() {
+      return [];
+    },
+  };
+  return db;
+}
+
+test("a ref resolves within the citing document, not to the id's last writer", async () => {
+  const [row] = await unitPayloadRows(fakeDb({ doc: docRows, legacy: legacyRows }), [{ unit_id: "u:table-1", ...R60 }]);
+  assert.ok(row);
+  assert.equal(row.doc_id, R60.doc_id);
+  assert.match(row.payload, /verification intervals/);
+});
+
+test("without the document-scoped table, a legacy row stands only for its own document", async () => {
+  const db = fakeDb({ legacy: legacyRows });
+  const [own, other] = await unitPayloadRows(db, [{ unit_id: "u:table-1", ...R91 }, { unit_id: "u:table-1", ...R60 }]);
+  assert.equal(own?.doc_id, R91.doc_id);
+  assert.equal(other, null); // never another publication's payload
+});
+
+test("a key that names no document keeps the by-id reading (the units.get contract)", async () => {
+  const [row] = await unitPayloadRows(fakeDb({ doc: docRows, legacy: legacyRows }), [{ unit_id: "u:fig-1" }]);
+  assert.equal(row?.doc_id, R60.doc_id);
+  const [byName] = await unitPayloadRows(fakeDb({ legacy: legacyRows }), [{ unit_id: "u:table-1", docidentifier: "OIML R 91-2" }]);
+  assert.equal(byName?.doc_id, R91.doc_id);
+  const [wrongName] = await unitPayloadRows(fakeDb({ legacy: legacyRows }), [{ unit_id: "u:table-1", docidentifier: "OIML R 60-1" }]);
+  assert.equal(wrongName, null);
+});
+
+test("contract v2: the block under [[u:table-1]] is the citing passage's own table", async () => {
+  const db = fakeDb({ doc: docRows, legacy: legacyRows });
+  const used = [{ metadata: { unit_id: "u:table-1", ...R60 } }];
+  const out = await contractV2(db, "The lower limit is 5 000. [[u:table-1]]", used);
+  assert.equal(out.blocks.length, 1);
+  assert.equal(out.blocks[0].docidentifier, "OIML R 60-1");
+  assert.match(JSON.stringify(out.blocks[0].payload), /verification intervals/);
+  // a deployment without the document-scoped table renders no block
+  // rather than the other publication's payload
+  const bare = await contractV2(fakeDb({ legacy: legacyRows }), "The lower limit is 5 000. [[u:table-1]]", used);
+  assert.equal(bare.blocks.length, 0);
+});
+
+test("resolveBlocks without documents keeps its contract; with documents it is exact", async () => {
+  const db = fakeDb({ doc: docRows, legacy: legacyRows });
+  assert.equal((await resolveBlocks(db, ["u:table-1"]))[0]?.docidentifier, "OIML R 91-2");
+  const docs = new Map([["u:table-1", { unit_id: "u:table-1", ...R60 }]]);
+  assert.equal((await resolveBlocks(db, ["u:table-1"], docs))[0]?.docidentifier, "OIML R 60-1");
+});
+
+test("a publication's units come from the document-scoped table, every document included", async () => {
+  const rows = await publicationUnitRows(fakeDb({ doc: docRows, legacy: legacyRows }), "table", "%R 60-1%", 8);
+  assert.deepEqual(rows.map((r) => r.unit_id), ["u:table-1", "u:table-2"]);
+  const legacyOnly = await publicationUnitRows(fakeDb({ legacy: legacyRows }), "table", "%R 91-2%", 8);
+  assert.deepEqual(legacyOnly.map((r) => r.unit_id), ["u:table-1"]);
+});
+
+test("an empty key list asks the store for nothing", async () => {
+  const db = fakeDb({ doc: docRows, legacy: legacyRows });
+  assert.deepEqual(await unitPayloadRows(db, []), []);
+  assert.equal(db.queries.length, 0);
+});

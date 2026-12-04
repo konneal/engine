@@ -9,6 +9,7 @@
 // projection like any stage (ablate_stages drops it).
 import { roleModel } from "../config.ts";
 import { portBlobs, portModelRunner, portStore } from "../env.ts";
+import { unitPayloadRows } from "../unitPayloads.ts";
 import type { Stage } from "./types.ts";
 import type { Hit } from "../../../shared/chunk";
 
@@ -29,14 +30,21 @@ export const vlmFigureRerank: Stage = {
     const figures = c.finalHits.filter((h: Hit) => (h.metadata as any).block === "figure" && (h.metadata as any).unit_id).slice(0, 3);
     if (!figures.length) return;
     try {
-      const ids = figures.map((h: Hit) => String((h.metadata as any).unit_id));
-      const ph = ids.map((_, i) => `?${i + 1}`).join(",");
-      const rows = await portStore(c.env).prepare(
-        `SELECT unit_id, json_extract(payload,'$.uri') AS uri FROM unit_payloads WHERE unit_id IN (${ph})`,
-      )
-        .bind(...ids)
-        .all();
-      const uris = new Map(((rows.results ?? []) as any[]).map((r: any) => [r.unit_id as string, r.uri as string | null]));
+      // each figure's pixels come from its OWN document's payload — the unit id alone is shared across publications
+      const rows = await unitPayloadRows(
+        portStore(c.env),
+        figures.map((h: Hit) => ({ unit_id: String(h.metadata.unit_id), doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier })),
+      );
+      const uris = new Map<string, string>();
+      rows.forEach((row, i) => {
+        if (!row) return;
+        try {
+          const uri = JSON.parse(String(row.payload))?.uri;
+          if (typeof uri === "string") uris.set(String(figures[i].metadata.unit_id), uri);
+        } catch {
+          // no readable payload — the figure reranks without its pixels
+        }
+      });
       // the multimodal gotcha (2026-09-09): image parts ride a SHORT
       // message — the question and the labels, nothing else
       const content: any[] = [
