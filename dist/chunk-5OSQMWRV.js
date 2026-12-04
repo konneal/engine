@@ -114,6 +114,15 @@ async function publicationUnitRows(db, type, docidentifierLike, limit) {
   }
   return [];
 }
+async function writeUnitDescription(db, unitId, description, docId) {
+  if (docId) {
+    try {
+      await db.prepare("UPDATE unit_payloads_doc SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2 AND doc_id = ?3").bind(description, unitId, docId).run();
+    } catch {
+    }
+  }
+  await db.prepare("UPDATE unit_payloads SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2 AND (?3 IS NULL OR doc_id = ?3)").bind(description, unitId, docId ?? null).run();
+}
 
 export {
   embed,
@@ -122,5 +131,6 @@ export {
   rerank,
   generateOnce,
   unitPayloadRows,
-  publicationUnitRows
+  publicationUnitRows,
+  writeUnitDescription
 };

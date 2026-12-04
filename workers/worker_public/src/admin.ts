@@ -15,6 +15,7 @@ import precisionPrompt from "../prompts/precision.md";
 import { scoreFaithfulness } from "./faithfulness";
 import { scoreJudge } from "./grader";
 import { portModelRunner } from "./env.ts";
+import { unitPayloadRows, writeUnitDescription } from "./unitPayloads.ts";
 import { P } from "./profile.ts";
 import { fill, promptVars } from "./pipeline.ts";
 
@@ -265,9 +266,11 @@ export async function handleFamilySummary(env: Env, req: Request): Promise<Respo
  *  passes like embedding smoothing (G-ETSI-4) — the binding is the
  *  credential, admin-token gated exactly like /admin/enrich. */
 /** The unit's vision asset, base64-encoded for the message part — the
- *  one load path the caption and the pairwise judge share. */
-async function loadUnitAsset(env: Env, unitId: string) {
-  const row = await env.DB.prepare("SELECT payload, docidentifier FROM unit_payloads WHERE unit_id = ?1").bind(unitId).first<any>();
+ *  one load path the caption and the pairwise judge share. The unit is
+ *  read within its document when the caller names one: a unit id alone
+ *  is shared across publications and names only its last writer. */
+async function loadUnitAsset(env: Env, unitId: string, docId?: string) {
+  const [row] = await unitPayloadRows(env.DB, [{ unit_id: unitId, doc_id: docId || null }]);
   if (!row) return { error: err(404, "not_found", "no unit_payload row for that id") };
   const payload = JSON.parse(String(row.payload));
   const uri = payload.uri ?? "";
@@ -296,11 +299,12 @@ export async function handleVisionJudge(env: Env, req: Request): Promise<Respons
   if (auth !== `Bearer ${env.ADMIN_TOKEN}`) return err(401, "unauthorized", "Invalid admin token");
   const body = await readJson(req);
   const unitId = typeof body?.unit_id === "string" ? body.unit_id : "";
+  const docId = typeof body?.doc_id === "string" ? body.doc_id.slice(0, 200) : "";
   const capA = typeof body?.captions?.a === "string" ? body.captions.a.slice(0, 2000) : "";
   const capB = typeof body?.captions?.b === "string" ? body.captions.b.slice(0, 2000) : "";
   if (!unitId || !capA || !capB) return err(400, "invalid_input", "unit_id and captions.a/.b required");
   try {
-    const loaded = await loadUnitAsset(env, unitId);
+    const loaded = await loadUnitAsset(env, unitId, docId);
     if (loaded.error) return loaded.error;
     // randomized presentation order: the judge's letter bias must not
     // correlate with either arm
@@ -344,15 +348,16 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
   if (auth !== `Bearer ${env.ADMIN_TOKEN}`) return err(401, "unauthorized", "Invalid admin token");
   const body = await readJson(req);
   const unitId = typeof body?.unit_id === "string" ? body.unit_id : "";
+  const docId = typeof body?.doc_id === "string" ? body.doc_id.slice(0, 200) : "";
   const context = typeof body?.context === "string" ? body.context.slice(0, 400) : "";
   // the A/B arm (TODO.sota/18.4): a per-request model override for the
   // measurement, admin-gated like the route itself; dry_run skips the
-  // payload write so the arms never mix state in unit_payloads
+  // payload write so the arms never mix state in the unit payloads
   const override = typeof body?.model === "string" && body.model.startsWith("@cf/") ? body.model : null;
   const dryRun = body?.dry_run === true;
   if (!unitId) return err(400, "invalid_input", "unit_id required");
   try {
-    const loaded = await loadUnitAsset(env, unitId);
+    const loaded = await loadUnitAsset(env, unitId, docId);
     if (loaded.error) return loaded.error;
     const row = loaded.row;
     const b64 = loaded.b64;
@@ -395,8 +400,8 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
             const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
             return end === -1 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, end + 1);
           })();
-    if (!dryRun) await env.DB.prepare("UPDATE unit_payloads SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2").bind(desc, unitId).run();
-    return json({ ok: true, unit_id: unitId, model: override ?? roleModel(env, "caption"), dry_run: dryRun || undefined, description: desc });
+    if (!dryRun) await writeUnitDescription(env.DB, unitId, desc, docId);
+    return json({ ok: true, unit_id: unitId, doc_id: docId || undefined, model: override ?? roleModel(env, "caption"), dry_run: dryRun || undefined, description: desc });
   } catch (e) {
     return err(502, "caption_failed", String(e).slice(0, 200));
   }

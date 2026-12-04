@@ -90,3 +90,24 @@ export async function publicationUnitRows(
   }
   return [];
 }
+
+/** Store a generated description on a unit — on its document's row when
+ *  the document is known, and on the legacy row only when that row IS
+ *  the same document's: a bare unit id names the last writer, and a
+ *  caption meant for one publication must never land on another's. */
+export async function writeUnitDescription(db: StoreQuery, unitId: string, description: string, docId?: string | null): Promise<void> {
+  if (docId) {
+    try {
+      await db
+        .prepare("UPDATE unit_payloads_doc SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2 AND doc_id = ?3")
+        .bind(description, unitId, docId)
+        .run();
+    } catch {
+      // a deployment without the document-scoped table
+    }
+  }
+  await db
+    .prepare("UPDATE unit_payloads SET payload = json_set(payload, '$.description', ?1) WHERE unit_id = ?2 AND (?3 IS NULL OR doc_id = ?3)")
+    .bind(description, unitId, docId ?? null)
+    .run();
+}
