@@ -23,6 +23,7 @@ export interface UserDocumentPorts {
     blobs: Blobs;
     lane: VectorIndex;
     model: ModelRunner;
+    answerModel?: string;
 }
 export interface UploadBlob {
     arrayBuffer(): Promise<ArrayBuffer>;

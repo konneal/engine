@@ -7,7 +7,7 @@
 // the window with a rerank score above the incumbent top; every failure
 // mode is additive (the text ranking stands). Off via the registry
 // projection like any stage (ablate_stages drops it).
-import { MODELS } from "../config.ts";
+import { roleModel } from "../config.ts";
 import { portBlobs, portModelRunner, portStore } from "../env.ts";
 import type { Stage } from "./types.ts";
 import type { Hit } from "../../../shared/chunk";
@@ -63,7 +63,7 @@ export const vlmFigureRerank: Stage = {
       }
       if (!kept.length) return;
       const raced: any = await Promise.race([
-        portModelRunner(c.env).run({ model: MODELS.vlmFigure, messages: [{ role: "user", content }], maxTokens: 256, effort: "low" }),
+        portModelRunner(c.env).run({ model: roleModel(c.env, "vlmFigure"), messages: [{ role: "user", content }], maxTokens: 256, effort: "low" }),
         new Promise<null>((r) => setTimeout(() => r(null), 15000)),
       ]);
       const pick = parsePick(raced?.text ?? raced, kept.length);

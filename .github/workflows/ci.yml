@@ -37,6 +37,7 @@ jobs:
       - run: npm run test:units
         env:
           PUBID_TESTSUITE_DIR: ${{ github.workspace }}/pubid-testsuite/tests/oiml
+      - run: npm run test:bridge
 
   ingest:
     runs-on: ubuntu-latest

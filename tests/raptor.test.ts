@@ -115,7 +115,10 @@ test("level-2: clauses already in the window are not duplicated", async () => {
   assert.ok(!c.finalHits.includes(DOC_SUMMARY));
 });
 
-test("level-1: the filtered same-query search still descends (unchanged behavior)", async () => {
+test("level-1: the child clauses come from D1 in the summary's own reading order", async () => {
+  // The level-1 descent reads D1 directly — Vectorize rejects $and arrays
+  // (40026) and does not index doc_id/clause_anchor, so the old filtered
+  // same-query search never returned children in production.
   const sec = hit({
     id: "sec-r60-3",
     score: 0.9,
@@ -127,23 +130,12 @@ test("level-1: the filtered same-query search still descends (unchanged behavior
       child_anchors: "3.1,3.2,3.3",
     },
   });
-  const level1Env = {
-    VECTORIZE: {
-      async query(_v: number[], _o: unknown) {
-        return {
-          matches: [
-            { id: "chunk-3.2", score: 0.8, metadata: { clause_anchor: "3.2", doc_id: "family:R-60", chunk_text: "t" } },
-            { id: "chunk-3.3", score: 0.7, metadata: { clause_anchor: "3.3", doc_id: "family:R-60", chunk_text: "t" } },
-            { id: "sec-r60-4", score: 0.6, metadata: { clause_anchor: "4", section_summary: "1", chunk_text: "s" } },
-          ],
-        };
-      },
-    },
-  };
-  const c = ctx([sec], level1Env);
+  const c = ctx([sec], level2Env);
   await sectionDescent.run(c);
   assert.ok(!c.finalHits.includes(sec), "the summary retires");
-  assert.deepEqual(c.finalHits.map((h) => h.id), ["chunk-3.2", "chunk-3.3"]);
+  // reading order (child_anchors order) is the doc-scope prior, as level 2
+  assert.deepEqual(c.finalHits.map((h) => h.id), ["chunk-3.1", "chunk-3.2"]);
+  for (const h of c.finalHits) assert.ok(h.score > 0 && h.score < 1, `discounted ${h.score}`);
 });
 
 test("the guard: no ranked summary, no descent", async () => {

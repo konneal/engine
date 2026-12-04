@@ -129,7 +129,7 @@ async function memoriesRoute(c: RouteContext): Promise<Response> {
 }
 
 function userDocumentPorts(env: Env): UserDocumentPorts {
-  return { store: cfStore(env.DB), blobs: cfBlobs(env.USER_DOCS), lane: cfVectorIndex(env.USER_DOCS_INDEX), model: cfModelRunner(env.AI) };
+  return { store: cfStore(env.DB), blobs: cfBlobs(env.USER_DOCS), lane: cfVectorIndex(env.USER_DOCS_INDEX), model: cfModelRunner(env.AI), answerModel: roleModel(env, "member") };
 }
 
 async function userDocumentsRoute(c: RouteContext): Promise<Response> {

@@ -5,7 +5,7 @@
 // bound, and the gate's noul clears decisionsGateMin.
 import { portModelRunner } from "./env.ts";
 import { telemetry } from "./quota";
-import { MODELS, THRESHOLDS } from "./config.ts";
+import { MODELS, THRESHOLDS, roleModel } from "./config.ts";
 import {
   buildDecisionQuestions, matchAnswers, parseDerivation,
   assembleSection, type DecisionItem, type DecisionMode,
@@ -74,7 +74,7 @@ export async function runDecisionPass(
   if (!passages.length) return null;
   try {
     // 1. derive the checklist candidates from the used passages
-    const deriveModel = (env as any).DECISIONS_EXTRACT_MODEL || MODELS.member;
+    const deriveModel = (env as any).DECISIONS_EXTRACT_MODEL || roleModel(env, "member");
     const derived = await portModelRunner(env).run({
       model: deriveModel,
       messages: [

@@ -55,6 +55,7 @@ export interface UserDocumentPorts {
   blobs: Blobs;
   lane: VectorIndex;
   model: ModelRunner;
+  answerModel?: string;
 }
 
 export interface UploadBlob {
@@ -159,13 +160,13 @@ export async function processImport(ports: UserDocumentPorts, row: UserDocumentR
     } else {
       // images: the vision lane transcribes (the nameplate pattern —
       // transcription-first framing beats extract-a-JSON on plates)
-      text = await visionTranscribe(ports.model, mime, bytes);
+      text = await visionTranscribe(ports.model, mime, bytes, ports.answerModel ?? MODELS.member);
       if (!text || text.replace(/\s+/g, "").length < 20) {
         await setStatus("failed", null, "The vision lane could not read this image. Try a sharper photo.");
         return;
       }
     }
-    const extraction = await structureDocument(ports.model, row.name, mime, text);
+    const extraction = await structureDocument(ports.model, row.name, mime, text, ports.answerModel ?? MODELS.member);
     // the lane chunk: the summary leads, the verbatim text carries the
     // rest — the federation cites THIS document's content
     const fieldsLine = Object.entries(extraction.fields).map(([k, v]) => `${k}: ${v}`).join("; ");
@@ -207,13 +208,13 @@ function extractKind(fields: Record<string, string>): string {
   return fields.kind || "other";
 }
 
-async function visionTranscribe(model: ModelRunner, mime: string, bytes: Uint8Array): Promise<string> {
+async function visionTranscribe(model: ModelRunner, mime: string, bytes: Uint8Array, modelId: string): Promise<string> {
   let binary = "";
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   const dataUrl = `data:${mime};base64,${btoa(binary)}`;
   const res = await model.run({
-    model: MODELS.member,
+    model: modelId,
     messages: [
       { role: "system", content: "Transcribe everything you can read in this document image — certificate numbers, holders, models, values, dates, clause references. Transcribe first; organize nothing." },
       { role: "user", content: [{ type: "image_url", image_url: { url: dataUrl } }] },
@@ -227,9 +228,9 @@ async function visionTranscribe(model: ModelRunner, mime: string, bytes: Uint8Ar
 
 /** One structuring call: classify + typed fields + a retrieval summary.
  *  The response's JSON object is taken; prose around it is ignored. */
-async function structureDocument(model: ModelRunner, name: string, mime: string, text: string): Promise<Extraction> {
+async function structureDocument(model: ModelRunner, name: string, mime: string, text: string, modelId: string): Promise<Extraction> {
   const res = await model.run({
-    model: MODELS.member,
+    model: modelId,
     messages: [
       { role: "system", content: `You classify and structure an imported metrology document. Answer with ONE JSON object: {"kind": "certificate"|"test_report"|"other", "fields": {…short typed fields…}, "summary": "one paragraph a retrieval engine can answer from"}. Certificates carry certificate numbers (like R60/2021-XX1-24.01), holders, models, issue dates. Test reports carry measured values, uncertainties, instruments, clause references. Fields use snake_case names, values verbatim from the text. Never invent a value the text does not carry.` },
       { role: "user", content: `Document name: ${name}\nFormat: ${mime}\n\nText:\n${text.slice(0, 12000)}` },

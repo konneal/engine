@@ -8,7 +8,6 @@
 // rides its OWN short user message, never a long passage.
 import nameplatePrompt from "../prompts/nameplate.md";
 import { parseNameplate, nameplateRegisterQuery, type Nameplate } from "./nameplate-parse.ts";
-import { MODELS } from "./config.ts";
 
 export type { Nameplate };
 export { nameplateRegisterQuery };
@@ -59,5 +58,3 @@ export async function extractNameplate(ai: any, model: string, image: string): P
   }
   return null; // the bridge is optional — the ask never depends on it
 }
-
-export const nameplateModel = () => MODELS.member;

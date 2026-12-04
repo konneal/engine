@@ -14,6 +14,7 @@ import {
   generationSampling,
   num,
   processExpansion,
+  roleModel,
   sha256Hex,
   today
 } from "./chunk-22WB6IVC.js";
@@ -23007,7 +23008,7 @@ Which of these figures best answers the question? Reply with ONLY: {"pick": N} u
       }
       if (!kept.length) return;
       const raced = await Promise.race([
-        portModelRunner(c.env).run({ model: MODELS.vlmFigure, messages: [{ role: "user", content }], maxTokens: 256, effort: "low" }),
+        portModelRunner(c.env).run({ model: roleModel(c.env, "vlmFigure"), messages: [{ role: "user", content }], maxTokens: 256, effort: "low" }),
         new Promise((r) => setTimeout(() => r(null), 15e3))
       ]);
       const pick = parsePick(raced?.text ?? raced, kept.length);
@@ -23375,7 +23376,7 @@ var typedPin = {
     return new Set(pinFamily ? [pinFamily.split("-")[0]] : [...glossaryFamilies]).size > 0;
   },
   run: async (c) => {
-    const { query, filters, u, glossary: glossary2, hits, env, vector } = c;
+    const { query, filters, u, glossary: glossary2, hits, env } = c;
     const glossaryFamilies = /* @__PURE__ */ new Set();
     for (const g of glossary2) if (g.doc_number) glossaryFamilies.add(g.doc_number.split("-")[0]);
     const pinFamily = filters?.doc_number ?? u?.doc_number ?? null;
@@ -23400,16 +23401,20 @@ var typedPin = {
         const parentPresent = c.finalHits.some(
           (h) => h.metadata.doc_id === docId && h.metadata.clause_anchor === anchor && !h.metadata.unit_id
         );
-        if (anchor && docId && !parentPresent) {
+        if (anchor && docId && !parentPresent && env.DB) {
           try {
-            const pv = await env.VECTORIZE.query(vector, {
-              topK: 4,
-              returnMetadata: "all",
-              filter: { $and: [{ doc_id: { $eq: docId } }, { clause_anchor: { $eq: anchor } }] }
-            });
-            const parent = (pv.matches ?? []).map((m) => ({ id: m.id, score: m.score, metadata: m.metadata, text: m.metadata?.chunk_text ?? "" })).find((h) => !h.metadata?.unit_id);
-            if (parent && !c.finalHits.some((h) => h.id === parent.id)) {
-              c.finalHits = [...c.finalHits, { ...parent, score: parent.score * THRESHOLDS.smallToBigDiscount }];
+            const res = await env.DB.prepare(
+              "SELECT id, doc_id, docidentifier, doctype, doc_number, edition, language, clause_anchor, clause_title, status, superseded_by, corpus, tier, text, unit_id, block FROM chunks WHERE doc_id = ?1 AND clause_anchor = ?2 AND (unit_id IS NULL OR unit_id = '') LIMIT 2"
+            ).bind(docId, anchor).all();
+            const row = (res.results ?? [])[0];
+            if (row && !c.finalHits.some((h) => h.id === String(row.id))) {
+              const parent = {
+                id: String(row.id),
+                score: typed.score * THRESHOLDS.smallToBigDiscount,
+                metadata: { ...row, unit_id: void 0, block: row.block || void 0 },
+                text: String(row.text ?? "")
+              };
+              c.finalHits = [...c.finalHits, parent];
               console.log("small-to-big: parent \xA7", anchor, "of", typed.metadata.docidentifier, "added");
             }
           } catch {
@@ -23486,23 +23491,9 @@ var sectionDescent = {
       return;
     }
     const kids = sectionHit.metadata.child_anchors.split(",").map((s8) => s8.trim()).filter(Boolean).slice(0, 25);
-    if (kids.length) {
-      const cv = await c.env.VECTORIZE.query(c.vector, {
-        topK: 3,
-        returnMetadata: "all",
-        filter: {
-          $and: [
-            { doc_id: { $eq: sectionHit.metadata.doc_id } },
-            { clause_anchor: { $in: kids } }
-          ]
-        }
-      });
-      const childHits = (cv.matches ?? []).filter((m) => !m.metadata?.section_summary).map((m) => ({
-        id: m.id,
-        score: m.score * THRESHOLDS.sectionDescentDiscount,
-        metadata: m.metadata,
-        text: m.metadata?.chunk_text ?? ""
-      })).filter((x) => !c.finalHits.some((h) => h.id === x.id)).slice(0, 2);
+    if (kids.length && c.env.DB) {
+      const order = new Map(kids.map((a, i) => [a, i]));
+      const childHits = (await clausesOf(c.env, String(sectionHit.metadata.doc_id), kids, 6)).filter((x) => !x.metadata?.section_summary && !c.finalHits.some((h) => h.id === x.id)).sort((a, b) => (order.get(String(a.metadata.clause_anchor ?? "")) ?? 99) - (order.get(String(b.metadata.clause_anchor ?? "")) ?? 99)).slice(0, 2).map((x) => ({ ...x, score: sectionHit.score * THRESHOLDS.sectionDescentDiscount }));
       if (childHits.length) {
         c.finalHits = [...c.finalHits.filter((h) => h !== sectionHit), ...childHits];
         console.log(
@@ -24886,7 +24877,11 @@ async function understandQuery(ai, model, query, history, entities = []) {
 async function kvIncr(cache, key, step = 1) {
   const cur = Number(await cache.get(key) ?? "0");
   const next = cur + step;
-  await cache.put(key, String(next), { expirationTtl: 9e4 });
+  try {
+    await cache.put(key, String(next), { expirationTtl: 9e4 });
+  } catch (e) {
+    console.error("kvIncr: put failed \u2014", String(e).slice(0, 120));
+  }
   return next;
 }
 function clientIp(req) {

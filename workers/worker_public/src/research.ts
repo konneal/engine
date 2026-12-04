@@ -3,7 +3,7 @@
 import { err, json, corsHeaders, readJson, validateQuery } from "./lib/http";
 import { portModelRunner } from "./env.ts";
 import { telemetry } from "./quota";
-import { LIMITS, MODELS, sha256Hex } from "./config";
+import { LIMITS, sha256Hex, roleModel } from "./config";
 import { retrieve, buildMessages, citations } from "./pipeline";
 import { understandQuery } from "./understand";
 import { generateOnce } from "./ai";
@@ -75,7 +75,7 @@ async function run(
 ): Promise<{ answer: string; citations: unknown[]; model: string; query_hash: string; research: { iterations: number; passages: number; elapsed_ms: number; sufficient: boolean | null } }> {
   const started = Date.now();
   const queryHash = await sha256Hex(q.query);
-  const understanding = await understandQuery(portModelRunner(env), MODELS.understand, q.query, [], []);
+  const understanding = await understandQuery(portModelRunner(env), roleModel(env, "understand"), q.query, [], []);
   const graphDocNumbers = await graphExpand(env, understanding);
   const eNote = await editionNote(env, understanding);
 
@@ -114,7 +114,7 @@ async function run(
       : "";
     judge = await (async () => {
       try {
-        const res: any = await env.AI.run(MODELS.grader, {
+        const res: any = await env.AI.run(roleModel(env, "grader"), {
           messages: [
             { role: "system", content: fill(researchPromptText, promptVars()).trimEnd() },
             { role: "user", content: `Research question: ${q.query}\n\n${digest}Collected passages (${recent.length}):\n${recent.map((h, n) => `[${n + 1}] ${h.metadata.docidentifier ?? ""} §${h.metadata.clause_anchor ?? ""}: ${h.text.slice(0, 700)}`).join("\n")}` },
@@ -159,10 +159,11 @@ async function run(
     throw new Error("Search is briefly busy — please retry in a moment.");
   }
   const { messages, usedHits } = buildMessages(q.query, used, q.lang, [], eNote || undefined, undefined, LIMITS.inputTokenBudget);
-  let answer = await generateOnce(env, MODELS.research, messages);
-  if (answer === null) answer = await generateOnce(env, MODELS.fallback, messages);
+  const researchModel = roleModel(env, "research");
+  let answer = await generateOnce(env, researchModel, messages);
+  if (answer === null) answer = await generateOnce(env, roleModel(env, "fallback"), messages);
   if (answer === null) {
-    telemetry(env, ctx, "member", "research", MODELS.research, false, 0, queryHash, q.lang);
+    telemetry(env, ctx, "member", "research", researchModel, false, 0, queryHash, q.lang);
     throw new Error("The generation model is unavailable; please retry.");
   }
   answer = canonicalRefusal(answer, { cited: /\[[^\]]+\]/.test(answer), conversational: false });
@@ -171,11 +172,11 @@ async function run(
   const out = {
     answer,
     citations: citations(usedHits),
-    model: MODELS.research,
+    model: researchModel,
     query_hash: queryHash,
     research: { iterations, passages: used.length, elapsed_ms: Date.now() - started, sufficient: judge?.sufficient ?? null },
   };
-  telemetry(env, ctx, "member", "research", MODELS.research, true, answer.length, queryHash, q.lang);
+  telemetry(env, ctx, "member", "research", researchModel, true, answer.length, queryHash, q.lang);
   emit?.({ type: "pass", n: iterations, of: maxIters, phase: "writing", passages: used.length });
   return out;
 }
