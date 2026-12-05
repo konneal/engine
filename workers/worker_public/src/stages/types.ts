@@ -99,7 +99,7 @@ export interface PipelineContext {
   filters: QueryFilters | null; // dense-stage may drop a guessed edition pin
   filter: Record<string, string> | null | undefined; // toVectorizeFilter's output
   vector: number[]; // embedding of rq
-  lexicalHits: Hit[]; // full-corpus BM25 ranking (already seal-filtered)
+  lexicalHits: Hit[]; // full-corpus BM25 ranking (bound at the source to every hard scope: seal, license, document)
   matches: any[]; // the candidate pool (Vectorize match shape, pre-Hit)
   hits: Hit[]; // the ranked pool from poolOpen onward
   finalHits: Hit[]; // the answer window

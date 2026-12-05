@@ -33,8 +33,8 @@ export function promptVars(extra: Record<string, string> = {}): Record<string, s
 export function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => (k in vars ? vars[k] : ""));
 }
-import { QueryFilters, toVectorizeFilter, standardKeyAllowed } from "./selfquery";
-import { matchesDocScope } from "./context";
+import { QueryFilters, toVectorizeFilter } from "./selfquery";
+import { bindLexicalLane } from "./context";
 import { hitQuality } from "./quality";
 import { lexicalPrefilter } from "./lexical";
 import { positionOrder } from "./structural";
@@ -129,22 +129,21 @@ export async function retrieve(
         : embed(portModelRunner(env), MODELS.embed, rq);
   const lexicalP = lexicalPrefilter(env, opts.lexicalBoost ? `${rq} ${opts.lexicalBoost}` : rq).catch(() => [] as Hit[]);
   const [vector, lexicalHits0] = await Promise.all([vectorP, lexicalP]);
-  // The declared context's seal binds the lexical lane at the SOURCE: the
-  // RRF fusion mixes the full-corpus lexical ranking straight into the
-  // final hits — past the pool-level seal — so under a seal the lexical
-  // lane is the FAMILY's lexical hits only. The license entitlement scope
-  // binds the same lane the same way (it re-enters twice: lexical-union
-  // pre-rerank and lexical-rrf post-rerank — both consume this list).
-  const lexicalHits = (opts.sealScope || opts.standardKeys
-    ? lexicalHits0.filter(
-        (h) =>
-          (!opts.sealScope ||
-            (matchesDocScope(h.metadata, opts.sealScope!.doc_number) &&
-              (!opts.sealScope!.edition || h.metadata.edition === opts.sealScope!.edition))) &&
-          standardKeyAllowed(h.metadata, opts.standardKeys),
-      )
-    : lexicalHits0);
+  // Every hard scope binds the lexical lane at the SOURCE: the lane
+  // re-enters the pool twice (lexical-union pre-rerank and lexical-rrf
+  // post-rerank — both consume this list), so the RRF fusion mixes the
+  // full-corpus lexical ranking into the final hits past any pool-level
+  // cut. Under a seal the lane is the FAMILY's hits only; the license
+  // entitlement scope binds it the same way; and the understood document
+  // scopes it exactly as it scopes the dense lane (bindLexicalLane).
+  const lexicalHits = bindLexicalLane(lexicalHits0, {
+    doc: scope?.doc_number ?? null,
+    seal: opts.sealScope ?? null,
+    standardKeys: opts.standardKeys ?? null,
+  });
   if (lexicalHits.length) console.log("lexical prefilter:", lexicalHits.length, "hits");
+  if (scope?.doc_number && lexicalHits.length !== lexicalHits0.length)
+    console.log("lexical scope:", lexicalHits0.length, "→", lexicalHits.length, "in doc", scope.doc_number);
 
   const ctx: PipelineContext = {
     env, query, rq, folded, u, filters, filter, vector, lexicalHits,

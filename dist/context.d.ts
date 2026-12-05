@@ -136,6 +136,35 @@ export declare function docScopeFilter(scopeDocNumber: string): {
         $in: string[];
     };
 };
+/** The scopes that bind the lexical lane at its SOURCE. The lane ranks
+ *  the whole corpus and enters the pool twice — the union before the
+ *  rerank and the RRF after it — so no pool-level cut can hold it: every
+ *  hard scope filters the list here, once, for both entries. The
+ *  document scope is the dense lane's own (the same grain rule): the
+ *  cross-encoder re-scores whatever it is handed, so an unscoped union
+ *  put 23–40 off-document candidates beside the scoped ones and let
+ *  another publication's overview into a part-scoped window (measured
+ *  2026-12-05). Off-document breadth stays the dense lane's widening. */
+export interface LexicalScopes {
+    /** the understood document — absent or null means unscoped */
+    doc?: string | null;
+    /** a declared context's seal: the family, optionally the edition */
+    seal?: {
+        doc_number: string;
+        edition?: string;
+    } | null;
+    /** the license entitlement set — absent or null means inert */
+    standardKeys?: ReadonlySet<string> | null;
+}
+export declare function bindLexicalLane<T extends {
+    metadata: LexicalMeta;
+}>(hits: T[], scopes: LexicalScopes): T[];
+interface LexicalMeta {
+    doc_number?: string;
+    docidentifier?: string;
+    edition?: string;
+    standard_key?: string;
+}
 export declare function resolveDocScope(env: any, ctx: DeclaredContext): Promise<DocScope | null>;
 export declare function appliedContext(declared: DeclaredContext | null, scope: DocScope | null, note?: AppliedContext["note"], live?: LiveEcho): AppliedContext;
 /** Validate a context_applied object arriving from a client (the
