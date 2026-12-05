@@ -104,6 +104,11 @@ async function unitPayloadRows(db, keys) {
   });
   return out;
 }
+async function unitRowsById(db, unitId) {
+  const scoped = await byIds(db, "unit_payloads_doc", [unitId]);
+  if (scoped?.length) return scoped;
+  return await byIds(db, "unit_payloads", [unitId]) ?? [];
+}
 async function publicationUnitRows(db, type, docidentifierLike, limit) {
   for (const table of ["unit_payloads_doc", "unit_payloads"]) {
     try {
@@ -131,6 +136,7 @@ export {
   rerank,
   generateOnce,
   unitPayloadRows,
+  unitRowsById,
   publicationUnitRows,
   writeUnitDescription
 };

@@ -1,5 +1,5 @@
 import type { StoreQuery } from "./ports/store.ts";
-import { type UnitKey } from "./unitPayloads.ts";
+import { type UnitKey, type UnitRow } from "./unitPayloads.ts";
 export interface ResolvedBlock {
     unit_id: string;
     type: string;
@@ -21,6 +21,10 @@ export declare function sanitizeRefs(text: string, available: ReadonlySet<string
     text: string;
     dropped: string[];
 };
+/** Payload rows → typed blocks, one per document's row (the one shape
+ *  every consumer of typed units emits). A row whose payload does not
+ *  parse is skipped — never fabricated data. */
+export declare function blocksFromRows(rows: ReadonlyArray<UnitRow | null>): ResolvedBlock[];
 /** Resolve validated refs to producer payloads from D1. A ref is tied to
  *  the document of the passage that carried the unit (`docs`): the same
  *  unit id lives in many publications, and another document's payload is

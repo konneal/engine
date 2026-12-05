@@ -6,8 +6,9 @@
 // limits) rendered OIML R 91-2's influence-factors table under it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unitPayloadRows, publicationUnitRows, writeUnitDescription } from "../workers/worker_public/src/unitPayloads.ts";
+import { unitPayloadRows, unitRowsById, publicationUnitRows, writeUnitDescription } from "../workers/worker_public/src/unitPayloads.ts";
 import { contractV2, resolveBlocks } from "../workers/worker_public/src/refs.ts";
+import { runTool } from "../workers/worker_public/src/tools.ts";
 import type { StoreQuery } from "../workers/worker_public/src/ports/store.ts";
 
 type Row = { unit_id: string; doc_id: string | null; type: string; docidentifier: string | null; edition: string | null; payload: string };
@@ -91,13 +92,55 @@ test("without the document-scoped table, a legacy row stands only for its own do
   assert.equal(other, null); // never another publication's payload
 });
 
-test("a key that names no document keeps the by-id reading (the units.get contract)", async () => {
+test("a key that names no document keeps the by-id reading", async () => {
   const [row] = await unitPayloadRows(fakeDb({ doc: docRows, legacy: legacyRows }), [{ unit_id: "u:fig-1" }]);
   assert.equal(row?.doc_id, R60.doc_id);
   const [byName] = await unitPayloadRows(fakeDb({ legacy: legacyRows }), [{ unit_id: "u:table-1", docidentifier: "OIML R 91-2" }]);
   assert.equal(byName?.doc_id, R91.doc_id);
   const [wrongName] = await unitPayloadRows(fakeDb({ legacy: legacyRows }), [{ unit_id: "u:table-1", docidentifier: "OIML R 60-1" }]);
   assert.equal(wrongName, null);
+});
+
+// units.get by a bare id — every publication's row, each labelled (the
+// 0.2.193 identity defect was still live on the tool: the legacy table
+// answered with whichever publication loaded last)
+test("unitRowsById: every document's row for one id; the legacy table only where the scoped one is absent", async () => {
+  const rows = await unitRowsById(fakeDb({ doc: docRows, legacy: legacyRows }), "u:table-1");
+  assert.deepEqual(rows.map((r) => r.doc_id).sort(), [R60.doc_id, R91.doc_id].sort());
+  assert.match(rows.find((r) => r.doc_id === R60.doc_id)!.payload, /verification intervals/);
+  assert.match(rows.find((r) => r.doc_id === R91.doc_id)!.payload, /influence factors/);
+  const legacy = await unitRowsById(fakeDb({ legacy: legacyRows }), "u:table-1");
+  assert.deepEqual(legacy.map((r) => r.doc_id), [R91.doc_id]);
+});
+
+test("units.get answers a bare id with every publication's unit, each labelled with its document", async () => {
+  const r = await runTool({ DB: fakeDb({ doc: docRows, legacy: legacyRows }) } as any, { name: "units.get", args: { unit_id: "u:table-1" } }, "mcp");
+  const out = JSON.parse(String((r as any).output));
+  assert.deepEqual(out.map((b: any) => b.docidentifier).sort(), ["OIML R 60-1", "OIML R 91-2"]);
+  assert.equal(out.find((b: any) => b.docidentifier === "OIML R 60-1").unit_id, "u:table-1");
+  assert.match(JSON.stringify(out.find((b: any) => b.docidentifier === "OIML R 60-1").payload), /verification intervals/);
+});
+
+test("units.get with doc selects that publication's unit; a wrong doc is told where the id lives", async () => {
+  const env = { DB: fakeDb({ doc: docRows, legacy: legacyRows }) } as any;
+  const one = await runTool(env, { name: "units.get", args: { unit_id: "u:table-1", doc: "R 60-1" } }, "mcp");
+  const out = JSON.parse(String((one as any).output));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].docidentifier, "OIML R 60-1");
+  const byYear = await runTool(env, { name: "units.get", args: { unit_id: "u:table-1", doc: "R 60-1:2021" } }, "mcp");
+  assert.equal(JSON.parse(String((byYear as any).output))[0].docidentifier, "OIML R 60-1");
+  const wrongYear = await runTool(env, { name: "units.get", args: { unit_id: "u:table-1", doc: "R 60-1:2006" } }, "mcp");
+  assert.match(String((wrongYear as any).output), /No typed unit "u:table-1" exists for "R 60-1:2006"/);
+  const wrong = await runTool(env, { name: "units.get", args: { unit_id: "u:table-1", doc: "R 76" } }, "mcp");
+  assert.match(String((wrong as any).output), /The id exists in: OIML R 60-1; OIML R 91-2\. Ask again/);
+});
+
+test("units.get: an unknown id and a deployment without the document-scoped table", async () => {
+  const env = { DB: fakeDb({ doc: docRows, legacy: legacyRows }) } as any;
+  const none = await runTool(env, { name: "units.get", args: { unit_id: "u:table-9" } }, "mcp");
+  assert.match(String((none as any).output), /No typed unit "u:table-9" exists in the indexed payloads/);
+  const legacy = await runTool({ DB: fakeDb({ legacy: legacyRows }) } as any, { name: "units.get", args: { unit_id: "u:table-1" } }, "mcp");
+  assert.deepEqual(JSON.parse(String((legacy as any).output)).map((b: any) => b.docidentifier), ["OIML R 91-2"]);
 });
 
 test("contract v2: the block under [[u:table-1]] is the citing passage's own table", async () => {
