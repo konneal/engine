@@ -139,3 +139,68 @@ test("figure seat: stays off for non-figure questions and already-seated figures
   await figureSeat.run(c);
   assert.equal(called, 0);
 });
+
+// ── the named part scopes the completion (engine 0.2.196) ──
+// Every part of a family carries the family's number, so "Figure 2 in OIML
+// R 60-2" completed with the sibling part's figures (measured 2026-12-05).
+function scanDb(figures: Record<string, { doc_id: string; docidentifier: string }>) {
+  const scans: string[] = [];
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind: (...args: string[]) => ({
+          all: async () => {
+            if (/AND docidentifier LIKE/.test(sql)) {
+              const pattern = args[1] ?? "";
+              scans.push(pattern);
+              const base = pattern.replace(/^%|%$/g, "");
+              return {
+                results: Object.entries(figures)
+                  .filter(([, f]) => f.docidentifier.includes(base))
+                  .map(([unit_id, f]) => ({ unit_id, ...f, type: "figure", edition: null, payload: '{"uri":"/assets/x"}' })),
+              };
+            }
+            return {
+              results: args
+                .filter((a) => figures[a])
+                .map((a) => ({ unit_id: a, ...figures[a], type: "figure", edition: null, payload: '{"uri":"/assets/x"}' })),
+            };
+          },
+        }),
+      };
+    },
+  };
+  return { db: db as any, scans };
+}
+
+const R60_1_FIG = { metadata: { unit_id: "u:fig-2", block: "figure", docidentifier: "OIML R 60-1", doc_id: "mko:oiml-r-60-1" }, text: "" } as any;
+const R60_2_PROSE = { metadata: { docidentifier: "OIML R 60-2", doc_id: "mko:oiml-r-60-2" }, text: "" } as any;
+
+test("a figure question naming a part completes with that part's figures only", async () => {
+  const figures: Record<string, { doc_id: string; docidentifier: string }> = {
+    "u:fig-2": { doc_id: "mko:oiml-r-60-1", docidentifier: "OIML R 60-1" },
+    "u:figure-2": { doc_id: "mko:oiml-r-60-2", docidentifier: "OIML R 60-2" },
+  };
+  const { db, scans } = scanDb(figures);
+  const q = "What does Figure 2 in OIML R 60-2 show?";
+  // the seeking branch: both parts' figures sit in the window, the question names R 60-2
+  const r602Fig = { metadata: { unit_id: "u:figure-2", block: "figure", docidentifier: "OIML R 60-2", doc_id: "mko:oiml-r-60-2" }, text: "" } as any;
+  const blocks = await completeFigures(db, "The sketch shows the sequence.", [], [R60_1_FIG, R60_2_PROSE, r602Fig], q, "OIML R 60-2");
+  assert.deepEqual(blocks.map((b) => b.unit_id), ["u:figure-2"]);
+  // the prose-number branch scans the named publication first
+  const { db: db2, scans: scans2 } = scanDb(figures);
+  await completeFigures(db2, "Figure 2 shows the test sequence.", [], [R60_2_PROSE], "What does the sequence look like?", "OIML R 60-2");
+  assert.equal(scans2[0], "%OIML R 60-2%");
+});
+
+test("a family-level or absent naming leaves the completion as it was", async () => {
+  const figures: Record<string, { doc_id: string; docidentifier: string }> = {
+    "u:fig-2": { doc_id: "mko:oiml-r-60-1", docidentifier: "OIML R 60-1" },
+  };
+  const { db } = scanDb(figures);
+  const blocks = await completeFigures(db, "The sketch shows the signal chain.", [], [R60_1_FIG], "What does Figure 2 in OIML R 60 show?", "OIML R 60");
+  assert.deepEqual(blocks.map((b) => b.unit_id), ["u:fig-2"]);
+  const { db: db2 } = scanDb(figures);
+  const none = await completeFigures(db2, "The sketch shows the signal chain.", [], [R60_1_FIG], "What does the figure show?");
+  assert.deepEqual(none.map((b) => b.unit_id), ["u:fig-2"]);
+});
