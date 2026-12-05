@@ -7,6 +7,7 @@
 // left every 2021 chunk out). One registry read per query; at most
 // `maxDocs` documents covered; additive — any failure skips.
 import { THRESHOLDS } from "../config.ts";
+import { matchesDocScope } from "../context.ts";
 import type { Stage } from "./types.ts";
 import { rowsToHits } from "../lexical.ts";
 
@@ -20,8 +21,15 @@ export const editionCover: Stage = {
   failure: "additive",
   when: (c) => !c.filters?.edition && c.hits.length > 1,
   run: async (c) => {
+    const scope = c.filters?.doc_number;
     const poolDocs = new Map<string, Set<string>>();
     for (const h of c.hits) {
+      // a document scope binds the cover at the scope's grain: the pool
+      // may still hold an off-document passage a cross-document lane
+      // merged, and covering THAT publication seated three of its cover
+      // chunks at one score right beside the top passage (measured
+      // 2026-12-05: a part-scoped figure window led with them)
+      if (scope && !matchesDocScope(h.metadata, scope)) continue;
       const di = h.metadata.docidentifier;
       const ed = h.metadata.edition;
       if (!di || !ed) continue;

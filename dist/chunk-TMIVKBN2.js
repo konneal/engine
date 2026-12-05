@@ -21820,6 +21820,21 @@ function refCodec() {
   return REGISTRY[P().publisher.codec] ?? plainSlug;
 }
 
+// workers/worker_public/src/selfquery.ts
+function toVectorizeFilter(f) {
+  if (f.doc_number) {
+    const out = { doc_number: f.doc_number };
+    if (f.edition) out.edition = f.edition;
+    return out;
+  }
+  return void 0;
+}
+function standardKeyAllowed(meta, keys) {
+  if (!keys) return true;
+  const k = meta.standard_key;
+  return !k || keys.has(k);
+}
+
 // workers/worker_public/src/context.ts
 var NO_CONTEXT = { kind: "none", scoped_to: null };
 var MACHINE_STATE_MAX = 60;
@@ -21871,6 +21886,13 @@ function matchesDocScope(meta, scopeDocNumber) {
 function docScopeFilter(scopeDocNumber) {
   const base = scopeDocNumber.split("-")[0];
   return { doc_number: { $in: base === scopeDocNumber ? [scopeDocNumber] : [scopeDocNumber, base] } };
+}
+function bindLexicalLane(hits, scopes) {
+  const { doc, seal: seal2, standardKeys } = scopes;
+  if (!doc && !seal2 && !standardKeys) return hits;
+  return hits.filter(
+    (h) => (!doc || matchesDocScope(h.metadata, doc)) && (!seal2 || matchesDocScope(h.metadata, seal2.doc_number) && (!seal2.edition || h.metadata.edition === seal2.edition)) && standardKeyAllowed(h.metadata, standardKeys)
+  );
 }
 async function resolveDocScope(env, ctx) {
   if (!ctx.doc) return null;
@@ -22202,21 +22224,6 @@ var dense = {
     c.matches = (await env.VECTORIZE.query(vector, q)).matches ?? [];
   }
 };
-
-// workers/worker_public/src/selfquery.ts
-function toVectorizeFilter(f) {
-  if (f.doc_number) {
-    const out = { doc_number: f.doc_number };
-    if (f.edition) out.edition = f.edition;
-    return out;
-  }
-  return void 0;
-}
-function standardKeyAllowed(meta, keys) {
-  if (!keys) return true;
-  const k = meta.standard_key;
-  return !k || keys.has(k);
-}
 
 // workers/worker_public/src/stages/citationProbe.ts
 var CITE_PATTERN = /\b(?:cite[sd]?|citing|referenc(?:e|es|ed|ing)|list[s]?|quote[sd]?)\b/i;
@@ -22822,8 +22829,10 @@ var editionCover = {
   failure: "additive",
   when: (c) => !c.filters?.edition && c.hits.length > 1,
   run: async (c) => {
+    const scope = c.filters?.doc_number;
     const poolDocs = /* @__PURE__ */ new Map();
     for (const h of c.hits) {
+      if (scope && !matchesDocScope(h.metadata, scope)) continue;
       const di = h.metadata.docidentifier;
       const ed = h.metadata.edition;
       if (!di || !ed) continue;
@@ -23815,10 +23824,14 @@ async function retrieve(env, query, opts = {}) {
   const vectorP = rq === folded && opts.optimisticVec ? Promise.resolve(opts.optimisticVec) : rq === folded && opts.warmEmbed ? opts.warmEmbed.then((w) => w ?? embed(portModelRunner(env), MODELS.embed, rq)) : embed(portModelRunner(env), MODELS.embed, rq);
   const lexicalP = lexicalPrefilter(env, opts.lexicalBoost ? `${rq} ${opts.lexicalBoost}` : rq).catch(() => []);
   const [vector, lexicalHits0] = await Promise.all([vectorP, lexicalP]);
-  const lexicalHits = opts.sealScope || opts.standardKeys ? lexicalHits0.filter(
-    (h) => (!opts.sealScope || matchesDocScope(h.metadata, opts.sealScope.doc_number) && (!opts.sealScope.edition || h.metadata.edition === opts.sealScope.edition)) && standardKeyAllowed(h.metadata, opts.standardKeys)
-  ) : lexicalHits0;
+  const lexicalHits = bindLexicalLane(lexicalHits0, {
+    doc: scope?.doc_number ?? null,
+    seal: opts.sealScope ?? null,
+    standardKeys: opts.standardKeys ?? null
+  });
   if (lexicalHits.length) console.log("lexical prefilter:", lexicalHits.length, "hits");
+  if (scope?.doc_number && lexicalHits.length !== lexicalHits0.length)
+    console.log("lexical scope:", lexicalHits0.length, "\u2192", lexicalHits.length, "in doc", scope.doc_number);
   const ctx = {
     env,
     query,

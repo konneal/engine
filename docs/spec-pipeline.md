@@ -12,7 +12,9 @@ result.
 - **Context** (`PipelineContext`) — the mutable state every stage reads
   and writes: `env`, `query` (the user's original wording), `rq` (the
   retrieval query), `u` (query understanding, nullable), `filters` /
-  `filter` (the dense doc/edition scope), `vector`, `lexicalHits`,
+  `filter` (the document/edition scope — the dense lane's filter and,
+  through the prelude's `bindLexicalLane`, the lexical lane's too),
+  `vector`, `lexicalHits`,
   `matches` (the candidate pool, Vectorize-match shape), `hits` (the
   ranked pool), `finalHits` (the answer window), `glossary`, `opts`.
 - **Guard** (`when`) — a pure read of the context; absent = always runs.
@@ -55,7 +57,7 @@ candidate lanes → pool open → pool-level merges → refinement → window as
 | 6 | `multi-query` | `u.query_variants` | blocking (per-variant catches inside) | REPLACES `matches` | RRF-fuses the primary ranking with each variant's (k=60, top `retrieveK`). |
 | 7 | `sub-query` | `u.complexity === "complex" && u.sub_queries` | blocking (per-sub catches inside) | appends `matches` | Complementary-perspective union at `subQueryDiscount` (no RRF). |
 | 8 | `pool-open` | — | blocking | `hits` | Converts the candidate pool to the `Hit` shape. Last writer of `matches`; every later stage operates on `hits`. |
-| 9 | `lexical-union` | `lexicalHits.length` | blocking | appends `hits` | Full-corpus BM25 hits dense missed (dense metadata wins on id collision). |
+| 9 | `lexical-union` | `lexicalHits.length` | blocking | appends `hits` | Full-corpus BM25 hits dense missed (dense metadata wins on id collision). The list arrives already bound to every hard scope at the source (the prelude) — under a document scope the union adds the scoped document's hits only. |
 | 10 | `federate` | `opts.federate` | additive (callback catches transport) | appends `hits` | Internal ISO/IEC passages at `federateDiscount`. |
 | 11 | `seal` | `opts.sealScope` | blocking | filters `hits` | The declared context's hard cut: nothing outside the declared family reaches rerank. (The lexical lane is sealed at the SOURCE, in the prelude — not here.) |
 | 11b | `license-scope` | `opts.standardKeys` | blocking | filters `hits` | The license entitlement hard cut (TODO.external-refs/08): a chunk carrying a `standard_key` outside the caller's set never reaches rerank; public chunks (no key) always pass. (The lexical lane is bound at the SOURCE, in the prelude — the lexical union AND the post-rerank lexical-rrf consume the bound list. The post-scope single-document fetches — section-descent, typed-pin parent, edition-cover — are doc-scoped, and a document's key is a per-document constant, so they cannot re-admit a dropped key; citation-probe filters its bibliography push by the same predicate.) |
@@ -65,7 +67,7 @@ candidate lanes → pool open → pool-level merges → refinement → window as
 | 15 | `lexical-rrf` | `hits.length > 1 && lexicalHits.length` | blocking | REPLACES `hits` order | RRF fusion with the full-corpus lexical ranking. Runs even when rerank failed (additive semantics preserve this). |
 | 16 | `citation-probe` | citation-question shape + a document named in the TEXT | additive | appends `hits`, appends `notes` | GraphRAG: bibliography-shaped questions get (a) the family's bibliography sections as passages — FTS over the chunk store, deterministic, text fetched from D1 (getByIds returns no text), pushed to `hits` at score 10 — and (b) the graph's `cites` edges for the family as an authoritative per-edition note on the `notes` channel, identifiers codec-normalized. The graph answers the STRUCTURE; the passages ground it verbatim. |
 | 17 | `corpus-scope` | `opts.datasetScope` | blocking | filters `hits` | Dataset scope (the sidebar toggles): drops hits whose corpus the request excludes. LAST of the pool-assembly stages — the lexical union above refills the pool after rerank, so filtering earlier let excluded corpora back in. Corpora the toggle model doesn't name pass untouched. |
-| 18 | `edition-cover` | `!filters.edition && hits.length > 1` | additive | appends `hits` | Registry-driven cover: when a pool holds only stale editions of a document whose ACTIVE edition the documents registry knows, fetch the current edition's chunks and add at `editionCoverDiscount` — steering needs the successor present to demote. |
+| 18 | `edition-cover` | `!filters.edition && hits.length > 1` | additive | appends `hits` | Registry-driven cover: when a pool holds only stale editions of a document whose ACTIVE edition the documents registry knows, fetch the current edition's chunks and add at `editionCoverDiscount` — steering needs the successor present to demote. Under a document scope the pooled documents are the scope's own (`matchesDocScope`): an off-document passage a cross-document lane merged never gets its publication covered. |
 | 19 | `std-ref-nudge` | query names ISO/IEC/ASTM/EN | blocking | `hits[].rerank_score`, sorts | Standard-reference nudge: chunks CARRYING such a citation get `stdRefNudgeSpread × spread` — the citing clause is the answer to "which standard does X invoke", and generic family prose otherwise fills the window (l5a measured). |
 | 20 | `term-nudge` | `u.term` | blocking | `hits[].rerank_score`, sorts | Clause whose head IS the asked term gets `termNudgeSpread × spread` (decisive). |
 | 21 | `concept-steer` | `glossary.length && hits.length > 1` | blocking | `hits[].rerank_score`, sorts | Vocabulary-link families boosted (`conceptSteerSpread`). |
@@ -131,11 +133,15 @@ The invariants:
 ## The prelude (not stages, deliberately)
 
 `retrieve()` resolves the query fold, runs the dense embed and the
-full-corpus lexical prefilter **in parallel**, and seal-filters the
-lexical lane at the source. This parallelism is load-bearing (Option C:
-the optimistic vector may already be resolved; embed and lexical must
-not serialize) — it stays in the composition layer, not in stages, so
-no stage boundary can introduce a serial round-trip on the hot path.
+full-corpus lexical prefilter **in parallel**, and binds the lexical
+lane at the source to every hard scope (`bindLexicalLane`: the declared
+context's seal, the license entitlement set, and the understood
+document — the dense lane's own scope, the same grain rule). The lane
+re-enters the pool twice (union before the rerank, RRF after it), so
+the binding must precede both. This parallelism is load-bearing (Option
+C: the optimistic vector may already be resolved; embed and lexical
+must not serialize) — it stays in the composition layer, not in stages,
+so no stage boundary can introduce a serial round-trip on the hot path.
 
 ## Verification
 

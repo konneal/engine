@@ -140,6 +140,7 @@ export function parseContext(body: any): DeclaredContext | null {
 
 import { refCodec, type DocScope } from "./codecs.ts";
 import { P } from "./profile.ts";
+import { standardKeyAllowed } from "./selfquery.ts";
 export type { DocScope };
 
 /** Parse the two reference forms the estate speaks: the URN the SMART
@@ -201,6 +202,42 @@ export function matchesDocScope(
 export function docScopeFilter(scopeDocNumber: string): { doc_number: { $in: string[] } } {
   const base = scopeDocNumber.split("-")[0];
   return { doc_number: { $in: base === scopeDocNumber ? [scopeDocNumber] : [scopeDocNumber, base] } };
+}
+
+/** The scopes that bind the lexical lane at its SOURCE. The lane ranks
+ *  the whole corpus and enters the pool twice — the union before the
+ *  rerank and the RRF after it — so no pool-level cut can hold it: every
+ *  hard scope filters the list here, once, for both entries. The
+ *  document scope is the dense lane's own (the same grain rule): the
+ *  cross-encoder re-scores whatever it is handed, so an unscoped union
+ *  put 23–40 off-document candidates beside the scoped ones and let
+ *  another publication's overview into a part-scoped window (measured
+ *  2026-12-05). Off-document breadth stays the dense lane's widening. */
+export interface LexicalScopes {
+  /** the understood document — absent or null means unscoped */
+  doc?: string | null;
+  /** a declared context's seal: the family, optionally the edition */
+  seal?: { doc_number: string; edition?: string } | null;
+  /** the license entitlement set — absent or null means inert */
+  standardKeys?: ReadonlySet<string> | null;
+}
+
+export function bindLexicalLane<T extends { metadata: LexicalMeta }>(hits: T[], scopes: LexicalScopes): T[] {
+  const { doc, seal, standardKeys } = scopes;
+  if (!doc && !seal && !standardKeys) return hits;
+  return hits.filter(
+    (h) =>
+      (!doc || matchesDocScope(h.metadata, doc)) &&
+      (!seal || (matchesDocScope(h.metadata, seal.doc_number) && (!seal.edition || h.metadata.edition === seal.edition))) &&
+      standardKeyAllowed(h.metadata, standardKeys),
+  );
+}
+
+interface LexicalMeta {
+  doc_number?: string;
+  docidentifier?: string;
+  edition?: string;
+  standard_key?: string;
 }
 
 export async function resolveDocScope(env: any, ctx: DeclaredContext): Promise<DocScope | null> {
