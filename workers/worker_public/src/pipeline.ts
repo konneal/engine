@@ -36,7 +36,7 @@ export function fill(template: string, vars: Record<string, string>): string {
 import { QueryFilters, toVectorizeFilter } from "./selfquery";
 import { bindLexicalLane } from "./context";
 import { hitQuality } from "./quality";
-import { lexicalPrefilter } from "./lexical";
+import { lexicalPrefilter, lexicalQuery } from "./lexical";
 import { positionOrder } from "./structural";
 import { STAGES, projectStages, runStages } from "./stages";
 import type { PipelineContext, RetrieveOptions, GlossaryEntry } from "./stages/types";
@@ -127,7 +127,7 @@ export async function retrieve(
       : rq === folded && opts.warmEmbed
         ? opts.warmEmbed.then((w) => w ?? embed(portModelRunner(env), MODELS.embed, rq))
         : embed(portModelRunner(env), MODELS.embed, rq);
-  const lexicalP = lexicalPrefilter(env, opts.lexicalBoost ? `${rq} ${opts.lexicalBoost}` : rq).catch(() => [] as Hit[]);
+  const lexicalP = lexicalPrefilter(env, lexicalQuery(query, opts.lexicalBoost ? `${rq} ${opts.lexicalBoost}` : rq)).catch(() => [] as Hit[]);
   const [vector, lexicalHits0] = await Promise.all([vectorP, lexicalP]);
   // Every hard scope binds the lexical lane at the SOURCE: the lane
   // re-enters the pool twice (lexical-union pre-rerank and lexical-rrf

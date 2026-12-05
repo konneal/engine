@@ -15,6 +15,15 @@ export declare function lexicalWithin(env: {
     score: number;
     metadata: Record<string, unknown>;
 }[]>;
+/** The lexical lane's query: the user's OWN words plus the understanding's
+ *  rewrite. BM25 is the exact-term lane — identifiers, part numbers, defined
+ *  terms — and a rewrite may paraphrase away the string the user typed:
+ *  measured 2026-12-05, a bare operation name rewritten into a sentence
+ *  matched generic words, model-plane summaries crowded the window and the
+ *  exact chunk fell out of the top 8 on roughly a third of draws. The
+ *  original rides FIRST so its terms survive ftsMatchQuery's term cap;
+ *  identical strings are not duplicated. */
+export declare function lexicalQuery(query: string, rewritten: string): string;
 export declare function lexicalPrefilter(env: {
     DB: D1Database;
 }, query: string, k?: number): Promise<Hit[]>;

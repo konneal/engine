@@ -136,7 +136,10 @@ The invariants:
 full-corpus lexical prefilter **in parallel**, and binds the lexical
 lane at the source to every hard scope (`bindLexicalLane`: the declared
 context's seal, the license entitlement set, and the understood
-document — the dense lane's own scope, the same grain rule). The lane
+document — the dense lane's own scope, the same grain rule). The lexical
+lane reads the user's OWN words AND the retrieval query (`lexicalQuery`
+— the original first, so an identifier the rewrite paraphrased away
+still ranks; measured 2026-12-05). The lane
 re-enters the pool twice (union before the rerank, RRF after it), so
 the binding must precede both. This parallelism is load-bearing (Option
 C: the optimistic vector may already be resolved; embed and lexical
