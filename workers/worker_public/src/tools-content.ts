@@ -6,7 +6,8 @@
 // MCP-audience only: the agent path's declaration stays small because
 // tool-selection quality degrades with menu size.
 import type { ToolSpec } from "./tools.ts";
-import { resolveBlocks } from "./refs.ts";
+import { blocksFromRows } from "./refs.ts";
+import { unitRowsById } from "./unitPayloads.ts";
 import { portIndex, portModelRunner, hasLane, portStore } from "./env.ts";
 import { embed } from "./ai.ts";
 import { THRESHOLDS } from "./config.ts";
@@ -24,23 +25,44 @@ const slug = (docidentifier: string) =>
 export const unitsGet: ToolSpec = {
   name: "units.get",
   description:
-    "Fetch typed Recommendation content — a table, formula or figure as structured data (columns, rows, MathML, caption), by its unit id. The machine-consumable form of a Recommendation's content, for computing with rather than reading.",
-  params: [{ key: "unit_id", required: true, description: "the unit id exactly as an answer's [[u:…]] reference spells it" }],
+    "Fetch typed Recommendation content — a table, formula or figure as structured data (columns, rows, MathML, caption), by its unit id. The machine-consumable form of a Recommendation's content, for computing with rather than reading. A unit id is unique only within its publication (u:table-1 exists in eleven of them): pass doc to select one publication's unit; without it every publication carrying the id is returned, each labelled with its docidentifier.",
+  params: [
+    { key: "unit_id", required: true, description: "the unit id exactly as an answer's [[u:…]] reference spells it" },
+    { key: "doc", required: false, description: "the publication the unit belongs to — its docidentifier or a shorter spelling, optionally with the edition year (type letter, number and part as the citing answer spells them)" },
+  ],
   audiences: ["mcp"],
   handler: async (env, args) => {
     const unit_id = String(args?.unit_id ?? "").trim().replace(/^\[?\[?u:/, "u:").replace(/]?\]?$/, "");
     if (!/^u:[\w.-]+$/.test(unit_id)) return null;
-    const blocks = await resolveBlocks(env.DB, [unit_id]);
-    if (!blocks.length) {
+    // a unit id is unique only within its publication: the by-id read
+    // returns EVERY document's row, each labelled, where the legacy table
+    // answered with whichever publication loaded last (the 0.2.193
+    // identity defect, still live on this tool)
+    const rows = await unitRowsById(env.DB, unit_id);
+    if (!rows.length) {
       return { name: "units.get", query: unit_id, output: `No typed unit "${unit_id}" exists in the indexed payloads. State this plainly.` };
     }
-    return {
-      name: "units.get",
-      query: unit_id,
-      output: JSON.stringify(
-        blocks.map((b: any) => ({ unit_id: b.unit_id, type: b.type, docidentifier: b.docidentifier, payload: b.payload })),
-      ),
-    };
+    const wire = (chosen: typeof rows) =>
+      JSON.stringify(blocksFromRows(chosen).map((b) => ({ unit_id: b.unit_id, type: b.type, docidentifier: b.docidentifier, payload: b.payload })));
+    const doc = String(args?.doc ?? "").trim();
+    if (doc) {
+      const [stem, year] = doc.split(/:\s*/);
+      const chosen = rows.filter((r) => slug(String(r.docidentifier ?? "")).includes(slug(stem)) && (!year || String(r.edition ?? "") === year));
+      if (!chosen.length) {
+        const where = [...new Set(rows.map((r) => String(r.docidentifier ?? "")).filter(Boolean))].sort();
+        return {
+          name: "units.get",
+          query: unit_id,
+          output: `No typed unit "${unit_id}" exists for "${doc}". The id exists in: ${where.join("; ")}. Ask again with one of those as doc, or without doc for all of them. State this plainly.`,
+        };
+      }
+      return { name: "units.get", query: unit_id, output: wire(chosen) };
+    }
+    const out = wire(rows);
+    if (out === "[]") {
+      return { name: "units.get", query: unit_id, output: `The typed unit "${unit_id}" exists but its payload does not parse. State this plainly.` };
+    }
+    return { name: "units.get", query: unit_id, output: out };
   },
 };
 

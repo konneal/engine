@@ -7,7 +7,7 @@
 // the producer-validated D1 unit_payloads table.
 
 import type { StoreQuery } from "./ports/store.ts";
-import { unitPayloadRows, type UnitKey } from "./unitPayloads.ts";
+import { unitPayloadRows, type UnitKey, type UnitRow } from "./unitPayloads.ts";
 export interface ResolvedBlock {
   unit_id: string;
   type: string;
@@ -59,21 +59,12 @@ export function sanitizeRefs(text: string, available: ReadonlySet<string>): { te
   return { text: out, dropped };
 }
 
-/** Resolve validated refs to producer payloads from D1. A ref is tied to
- *  the document of the passage that carried the unit (`docs`): the same
- *  unit id lives in many publications, and another document's payload is
- *  never rendered in its place. Unknown-to-D1 ids are skipped — a ref
- *  without a payload renders as a plain token, never as fabricated data. */
-export async function resolveBlocks(
-  db: StoreQuery,
-  refs: string[],
-  docs?: ReadonlyMap<string, UnitKey>,
-): Promise<ResolvedBlock[]> {
-  if (!refs.length) return [];
-  const uniq = [...new Set(refs)].slice(0, 12);
-  const keys = uniq.map((id) => docs?.get(id) ?? { unit_id: id });
+/** Payload rows → typed blocks, one per document's row (the one shape
+ *  every consumer of typed units emits). A row whose payload does not
+ *  parse is skipped — never fabricated data. */
+export function blocksFromRows(rows: ReadonlyArray<UnitRow | null>): ResolvedBlock[] {
   const blocks: ResolvedBlock[] = [];
-  for (const r of await unitPayloadRows(db, keys)) {
+  for (const r of rows) {
     if (!r) continue;
     let payload: Record<string, unknown> = {};
     try {
@@ -90,6 +81,22 @@ export async function resolveBlocks(
     });
   }
   return blocks;
+}
+
+/** Resolve validated refs to producer payloads from D1. A ref is tied to
+ *  the document of the passage that carried the unit (`docs`): the same
+ *  unit id lives in many publications, and another document's payload is
+ *  never rendered in its place. Unknown-to-D1 ids are skipped — a ref
+ *  without a payload renders as a plain token, never as fabricated data. */
+export async function resolveBlocks(
+  db: StoreQuery,
+  refs: string[],
+  docs?: ReadonlyMap<string, UnitKey>,
+): Promise<ResolvedBlock[]> {
+  if (!refs.length) return [];
+  const uniq = [...new Set(refs)].slice(0, 12);
+  const keys = uniq.map((id) => docs?.get(id) ?? { unit_id: id });
+  return blocksFromRows(await unitPayloadRows(db, keys));
 }
 
 /** One pass: validate + resolve + strip invalid tokens. */

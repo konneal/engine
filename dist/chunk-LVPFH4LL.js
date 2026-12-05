@@ -1,7 +1,8 @@
 import {
   embed,
-  unitPayloadRows
-} from "./chunk-5OSQMWRV.js";
+  unitPayloadRows,
+  unitRowsById
+} from "./chunk-E7UAGHCR.js";
 import {
   standardKeysFrom
 } from "./chunk-J4UAO5XI.js";
@@ -44,12 +45,9 @@ function sanitizeRefs(text, available) {
   });
   return { text: out, dropped };
 }
-async function resolveBlocks(db, refs, docs) {
-  if (!refs.length) return [];
-  const uniq = [...new Set(refs)].slice(0, 12);
-  const keys = uniq.map((id) => docs?.get(id) ?? { unit_id: id });
+function blocksFromRows(rows) {
   const blocks = [];
-  for (const r of await unitPayloadRows(db, keys)) {
+  for (const r of rows) {
     if (!r) continue;
     let payload = {};
     try {
@@ -66,6 +64,12 @@ async function resolveBlocks(db, refs, docs) {
     });
   }
   return blocks;
+}
+async function resolveBlocks(db, refs, docs) {
+  if (!refs.length) return [];
+  const uniq = [...new Set(refs)].slice(0, 12);
+  const keys = uniq.map((id) => docs?.get(id) ?? { unit_id: id });
+  return blocksFromRows(await unitPayloadRows(db, keys));
 }
 async function contractV2(db, answer, usedHits) {
   const available = availableUnitIds(usedHits);
@@ -772,23 +776,39 @@ function evaluateConditionSets(nodes, query) {
 var slug = (docidentifier) => docidentifier.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 var unitsGet = {
   name: "units.get",
-  description: "Fetch typed Recommendation content \u2014 a table, formula or figure as structured data (columns, rows, MathML, caption), by its unit id. The machine-consumable form of a Recommendation's content, for computing with rather than reading.",
-  params: [{ key: "unit_id", required: true, description: "the unit id exactly as an answer's [[u:\u2026]] reference spells it" }],
+  description: "Fetch typed Recommendation content \u2014 a table, formula or figure as structured data (columns, rows, MathML, caption), by its unit id. The machine-consumable form of a Recommendation's content, for computing with rather than reading. A unit id is unique only within its publication (u:table-1 exists in eleven of them): pass doc to select one publication's unit; without it every publication carrying the id is returned, each labelled with its docidentifier.",
+  params: [
+    { key: "unit_id", required: true, description: "the unit id exactly as an answer's [[u:\u2026]] reference spells it" },
+    { key: "doc", required: false, description: "the publication the unit belongs to \u2014 its docidentifier or a shorter spelling, optionally with the edition year (type letter, number and part as the citing answer spells them)" }
+  ],
   audiences: ["mcp"],
   handler: async (env, args) => {
     const unit_id = String(args?.unit_id ?? "").trim().replace(/^\[?\[?u:/, "u:").replace(/]?\]?$/, "");
     if (!/^u:[\w.-]+$/.test(unit_id)) return null;
-    const blocks = await resolveBlocks(env.DB, [unit_id]);
-    if (!blocks.length) {
+    const rows = await unitRowsById(env.DB, unit_id);
+    if (!rows.length) {
       return { name: "units.get", query: unit_id, output: `No typed unit "${unit_id}" exists in the indexed payloads. State this plainly.` };
     }
-    return {
-      name: "units.get",
-      query: unit_id,
-      output: JSON.stringify(
-        blocks.map((b) => ({ unit_id: b.unit_id, type: b.type, docidentifier: b.docidentifier, payload: b.payload }))
-      )
-    };
+    const wire = (chosen) => JSON.stringify(blocksFromRows(chosen).map((b) => ({ unit_id: b.unit_id, type: b.type, docidentifier: b.docidentifier, payload: b.payload })));
+    const doc = String(args?.doc ?? "").trim();
+    if (doc) {
+      const [stem, year] = doc.split(/:\s*/);
+      const chosen = rows.filter((r) => slug(String(r.docidentifier ?? "")).includes(slug(stem)) && (!year || String(r.edition ?? "") === year));
+      if (!chosen.length) {
+        const where = [...new Set(rows.map((r) => String(r.docidentifier ?? "")).filter(Boolean))].sort();
+        return {
+          name: "units.get",
+          query: unit_id,
+          output: `No typed unit "${unit_id}" exists for "${doc}". The id exists in: ${where.join("; ")}. Ask again with one of those as doc, or without doc for all of them. State this plainly.`
+        };
+      }
+      return { name: "units.get", query: unit_id, output: wire(chosen) };
+    }
+    const out = wire(rows);
+    if (out === "[]") {
+      return { name: "units.get", query: unit_id, output: `The typed unit "${unit_id}" exists but its payload does not parse. State this plainly.` };
+    }
+    return { name: "units.get", query: unit_id, output: out };
   }
 };
 var graphCites = {

@@ -9,16 +9,16 @@ import {
   listUserDocuments,
   scoreFaithfulness,
   scoreJudge
-} from "../../chunk-PMFHTWJL.js";
+} from "../../chunk-LTNEWC6M.js";
 import "../../chunk-IRCDOFP4.js";
 import {
   TOOLS_REGISTRY,
   bindModelNode,
   modelGroundingBlock
-} from "../../chunk-2DBXRO4E.js";
+} from "../../chunk-LVPFH4LL.js";
 import {
   handleSearch
-} from "../../chunk-2522WZSP.js";
+} from "../../chunk-4FGLTDCA.js";
 import {
   buildMessages,
   citations,
@@ -43,13 +43,13 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "../../chunk-T7XBSN5G.js";
+} from "../../chunk-SXXXVSBR.js";
 import {
   embed,
   generateOnce,
   unitPayloadRows,
   writeUnitDescription
-} from "../../chunk-5OSQMWRV.js";
+} from "../../chunk-E7UAGHCR.js";
 import {
   authenticate,
   corsHeaders,
@@ -1259,13 +1259,13 @@ async function callToolOnce(env, ctx, _req, tier, key, name, args, t0) {
       // stream:false forces the JSON lane (anon defaults to SSE)
       body: JSON.stringify({ ...args, stream: false })
     });
-    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-JBCL7UQO.js");
+    const { runTool, TOOLS_REGISTRY: TOOLS_REGISTRY2 } = await import("../../tools-TLTLKGWC.js");
     let payload;
     if (TOOLS_REGISTRY2.some((t) => t.name === name && t.audiences.includes("mcp"))) {
       const r = await runTool({ ...env, DB: env.DB }, { name, args }, "mcp");
       payload = r ? { tool: r.name, query: r.query, result: r.output } : { error: { message: `tool ${name} returned nothing for the given arguments` } };
     } else {
-      const res = name === "ask" ? await (await import("../../ask-RTY34EL2.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-BESWFFQ5.js")).handleSearch(env, ctx, inner, tier, key);
+      const res = name === "ask" ? await (await import("../../ask-S54DJ7TQ.js")).handleAsk(env, ctx, inner, tier, key) : await (await import("../../search-2AWT57VO.js")).handleSearch(env, ctx, inner, tier, key);
       payload = await res.json().catch(() => ({ error: { message: "tool transport failed", status: res.status } }));
     }
     telemetry(env, ctx, tier, `mcp:${name}`, null, !payload?.error, JSON.stringify(payload).length, await sha256Hex(`${name}:${JSON.stringify(args ?? {})}`), void 0, void 0, { durationMs: Date.now() - t0 });

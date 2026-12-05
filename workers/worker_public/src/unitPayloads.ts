@@ -68,6 +68,17 @@ export async function unitPayloadRows(db: StoreQuery, keys: readonly UnitKey[]):
   return out;
 }
 
+/** Every document's row for one unit id — the by-id tool's read. A unit
+ *  id is unique only within its publication, so a bare id is answered
+ *  with ALL of its publications' rows, each labelled with its document;
+ *  the legacy table stands only where the deployment has no
+ *  document-scoped one. */
+export async function unitRowsById(db: StoreQuery, unitId: string): Promise<UnitRow[]> {
+  const scoped = await byIds(db, "unit_payloads_doc", [unitId]);
+  if (scoped?.length) return scoped;
+  return (await byIds(db, "unit_payloads", [unitId])) ?? [];
+}
+
 /** Every unit of one type under a publication (by docidentifier
  *  pattern), from the document-scoped table — or the legacy one where
  *  that deployment has none. */
