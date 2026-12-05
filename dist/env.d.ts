@@ -30,6 +30,9 @@ export interface Env {
     ADMIN_TOKEN?: string;
     MEMBER_DAY_ASK?: string;
     ENRICH_MODEL?: string;
+    VISION_FALLBACK_KEY?: string;
+    VISION_FALLBACK_MODEL?: string;
+    VISION_FALLBACK_URL?: string;
     OIDC_ISSUER?: string;
     OIDC_CLIENT_ID?: string;
     OIDC_CLIENT_SECRET?: string;

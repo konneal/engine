@@ -16,6 +16,7 @@ import { scoreFaithfulness } from "./faithfulness";
 import { scoreJudge } from "./grader";
 import { portModelRunner } from "./env.ts";
 import { unitPayloadRows, writeUnitDescription } from "./unitPayloads.ts";
+import { visionFallbackComplete, visionFallbackConfig } from "./visionFallback.ts";
 import { P } from "./profile.ts";
 import { fill, promptVars } from "./pipeline.ts";
 
@@ -311,12 +312,13 @@ export async function handleVisionJudge(env: Env, req: Request): Promise<Respons
     const swap = Math.random() < 0.5;
     const first = swap ? capB : capA;
     const second = swap ? capA : capB;
+    const prompt = `You are judging two descriptions of the same figure (from ${loaded.row.docidentifier}) written for a reader who cannot see it. The figure is attached.\n\nDescription 1: ${first}\n\nDescription 2: ${second}\n\nWhich description better tells the reader what the figure shows and its normative point? Reply with ONLY JSON: {"better": 1 or 2, "reason": "one sentence"}.`;
     const res = await env.AI.run(roleModel(env, "visionJudge"), {
       messages: [
         {
           role: "user",
           content: [
-            { type: "text", text: `You are judging two descriptions of the same figure (from ${loaded.row.docidentifier}) written for a reader who cannot see it. The figure is attached.\n\nDescription 1: ${first}\n\nDescription 2: ${second}\n\nWhich description better tells the reader what the figure shows and its normative point? Reply with ONLY JSON: {"better": 1 or 2, "reason": "one sentence"}.` },
+            { type: "text", text: prompt },
             { type: "image_url", image_url: { url: `data:${loaded.mime};base64,${loaded.b64}` } },
           ],
         },
@@ -327,13 +329,26 @@ export async function handleVisionJudge(env: Env, req: Request): Promise<Respons
       max_tokens: 4096,
     });
     const anyRes = res as any;
-    const text = typeof anyRes?.response === "string" ? anyRes.response : anyRes?.choices?.[0]?.message?.content ?? "";
+    let text = typeof anyRes?.response === "string" ? anyRes.response : anyRes?.choices?.[0]?.message?.content ?? "";
+    let judge = roleModel(env, "visionJudge");
+    if (!text.trim()) {
+      // the platform's one image-capable model emptied on this figure —
+      // the configured outside model judges before the route gives up
+      const fb = visionFallbackConfig(env);
+      if (fb) {
+        const out = await visionFallbackComplete(fb, { prompt, b64: loaded.b64, mime: loaded.mime, maxTokens: 4096 });
+        if (out) {
+          text = out;
+          judge = `fallback:${fb.model}`;
+        }
+      }
+    }
     const parsed = JSON.parse(text.replace(/^[^\{]*/, "").replace(/[^\}]*$/, ""));
     const said = parsed?.better === 1 ? "first" : parsed?.better === 2 ? "second" : null;
     if (!said) return err(502, "judge_failed", "no decision in the judge's reply: " + text.slice(0, 120));
     // map back through the presentation swap
     const winner = (said === "first") === swap ? "b" : "a";
-    return json({ ok: true, unit_id: unitId, better: winner, judge: roleModel(env, "visionJudge"), reason: String(parsed.reason ?? "").slice(0, 500) });
+    return json({ ok: true, unit_id: unitId, better: winner, judge, reason: String(parsed.reason ?? "").slice(0, 500) });
   } catch (e) {
     return err(502, "vision_judge_failed", String(e).slice(0, 200));
   }
@@ -362,6 +377,12 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
     const row = loaded.row;
     const b64 = loaded.b64;
     const mime = loaded.mime;
+    // the output budget is the caller's to raise: the platform's model
+    // reasons inside it, and a dense figure can spend the whole 1024 on
+    // reasoning and return no description at all (3 of 4 figures in the
+    // 2026-12-05 dry-runs)
+    const budget = Math.min(8192, Math.max(256, Math.floor(Number(body?.max_tokens) || 1024)));
+    const prompt = `Describe this figure from ${row.docidentifier}${context ? ` (${context})` : ""} for a reader who cannot see it: what is plotted/shown, the axes or structure, and the normative point it makes. 2-3 plain sentences.`;
     let res: any = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
       try {
@@ -370,12 +391,12 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
             {
               role: "user",
               content: [
-                { type: "text", text: `Describe this figure from ${row.docidentifier}${context ? ` (${context})` : ""} for a reader who cannot see it: what is plotted/shown, the axes or structure, and the normative point it makes. 2-3 plain sentences.` },
+                { type: "text", text: prompt },
                 { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } },
               ],
             },
           ],
-          max_tokens: 1024,
+          max_tokens: budget,
           // GLM-5.3-Flash defaults to reasoning_effort "max" when the parameter
           // is absent — max-effort reasoning starves a 1024-token budget and
           // the caption comes back empty (the u:fig-2 straggler)
@@ -385,7 +406,22 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
         // transient Workers AI flake (8005) — retry once
       }
     }
-    const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
+    let text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
+    let model = override ?? roleModel(env, "caption");
+    let viaFallback = false;
+    if (!text?.trim()) {
+      // the platform's one image-capable model emptied on this figure — the
+      // configured outside model is asked before the route gives up
+      const fb = visionFallbackConfig(env);
+      if (fb) {
+        const out = await visionFallbackComplete(fb, { prompt, b64, mime, maxTokens: budget });
+        if (out) {
+          text = out;
+          model = `fallback:${fb.model}`;
+          viaFallback = true;
+        }
+      }
+    }
     if (!text?.trim()) return err(502, "generation_failed", "vision model returned no description");
     // store complete sentences: a description cut mid-word reads as an
     // error to the reader, so the cap trims to the last sentence
@@ -401,7 +437,7 @@ export async function handleCaption(env: Env, req: Request): Promise<Response> {
             return end === -1 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, end + 1);
           })();
     if (!dryRun) await writeUnitDescription(env.DB, unitId, desc, docId);
-    return json({ ok: true, unit_id: unitId, doc_id: docId || undefined, model: override ?? roleModel(env, "caption"), dry_run: dryRun || undefined, description: desc });
+    return json({ ok: true, unit_id: unitId, doc_id: docId || undefined, model, max_tokens: budget, fallback: viaFallback || undefined, dry_run: dryRun || undefined, description: desc });
   } catch (e) {
     return err(502, "caption_failed", String(e).slice(0, 200));
   }
