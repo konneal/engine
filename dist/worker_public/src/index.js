@@ -391,6 +391,50 @@ var relevancy_default = `You judge ANSWER RELEVANCY for a legal-metrology Q&A sy
 // workers/worker_public/prompts/precision.md
 var precision_default = 'You judge CONTEXT PRECISION for a retrieval system over {{PUBLISHER_NAME}} publications. Given the question and the ranked passages (in the order they were presented), score the fraction of passages that contain material USEFUL for answering the question: 1.0 = all useful; 0.5 = half; 0.0 = none. Judge each passage on its own content, not its rank. Reply with ONLY: {"score": 0.0-1.0}\n';
 
+// workers/worker_public/src/visionFallback.ts
+var DEFAULT_VISION_FALLBACK_URL = "https://api.z.ai/api/paas/v4/chat/completions";
+function visionFallbackConfig(env) {
+  const key = typeof env.VISION_FALLBACK_KEY === "string" ? env.VISION_FALLBACK_KEY.trim() : "";
+  const model = typeof env.VISION_FALLBACK_MODEL === "string" ? env.VISION_FALLBACK_MODEL.trim() : "";
+  if (!key || !model) return null;
+  const override = typeof env.VISION_FALLBACK_URL === "string" ? env.VISION_FALLBACK_URL.trim() : "";
+  const url = /^https:\/\/\S+$/.test(override) ? override : DEFAULT_VISION_FALLBACK_URL;
+  return { url, key, model };
+}
+async function visionFallbackComplete(cfg, ask, fetchFn = fetch, timeoutMs = 6e4) {
+  try {
+    const res = await fetchFn(cfg.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: cfg.model,
+        max_tokens: ask.maxTokens,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: ask.prompt },
+              { type: "image_url", image_url: { url: `data:${ask.mime};base64,${ask.b64}` } }
+            ]
+          }
+        ]
+      }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!res.ok) {
+      console.log("vision fallback: HTTP", res.status);
+      return null;
+    }
+    const d = await res.json();
+    const content = d?.choices?.[0]?.message?.content;
+    const text = typeof content === "string" ? content : "";
+    return text.trim() || null;
+  } catch (e) {
+    console.log("vision fallback failed:", String(e).slice(0, 120));
+    return null;
+  }
+}
+
 // workers/worker_public/src/admin.ts
 async function handleEnrich(env, ctx, req) {
   if (!env.ADMIN_TOKEN) return err(501, "admin_disabled", "ADMIN_TOKEN secret is not configured");
@@ -624,18 +668,19 @@ async function handleVisionJudge(env, req) {
     const swap = Math.random() < 0.5;
     const first = swap ? capB : capA;
     const second = swap ? capA : capB;
-    const res = await env.AI.run(roleModel(env, "visionJudge"), {
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: `You are judging two descriptions of the same figure (from ${loaded.row.docidentifier}) written for a reader who cannot see it. The figure is attached.
+    const prompt = `You are judging two descriptions of the same figure (from ${loaded.row.docidentifier}) written for a reader who cannot see it. The figure is attached.
 
 Description 1: ${first}
 
 Description 2: ${second}
 
-Which description better tells the reader what the figure shows and its normative point? Reply with ONLY JSON: {"better": 1 or 2, "reason": "one sentence"}.` },
+Which description better tells the reader what the figure shows and its normative point? Reply with ONLY JSON: {"better": 1 or 2, "reason": "one sentence"}.`;
+    const res = await env.AI.run(roleModel(env, "visionJudge"), {
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
             { type: "image_url", image_url: { url: `data:${loaded.mime};base64,${loaded.b64}` } }
           ]
         }
@@ -646,12 +691,23 @@ Which description better tells the reader what the figure shows and its normativ
       max_tokens: 4096
     });
     const anyRes = res;
-    const text = typeof anyRes?.response === "string" ? anyRes.response : anyRes?.choices?.[0]?.message?.content ?? "";
+    let text = typeof anyRes?.response === "string" ? anyRes.response : anyRes?.choices?.[0]?.message?.content ?? "";
+    let judge = roleModel(env, "visionJudge");
+    if (!text.trim()) {
+      const fb = visionFallbackConfig(env);
+      if (fb) {
+        const out = await visionFallbackComplete(fb, { prompt, b64: loaded.b64, mime: loaded.mime, maxTokens: 4096 });
+        if (out) {
+          text = out;
+          judge = `fallback:${fb.model}`;
+        }
+      }
+    }
     const parsed = JSON.parse(text.replace(/^[^\{]*/, "").replace(/[^\}]*$/, ""));
     const said = parsed?.better === 1 ? "first" : parsed?.better === 2 ? "second" : null;
     if (!said) return err(502, "judge_failed", "no decision in the judge's reply: " + text.slice(0, 120));
     const winner = said === "first" === swap ? "b" : "a";
-    return json({ ok: true, unit_id: unitId, better: winner, judge: roleModel(env, "visionJudge"), reason: String(parsed.reason ?? "").slice(0, 500) });
+    return json({ ok: true, unit_id: unitId, better: winner, judge, reason: String(parsed.reason ?? "").slice(0, 500) });
   } catch (e) {
     return err(502, "vision_judge_failed", String(e).slice(0, 200));
   }
@@ -673,6 +729,8 @@ async function handleCaption(env, req) {
     const row = loaded.row;
     const b64 = loaded.b64;
     const mime = loaded.mime;
+    const budget = Math.min(8192, Math.max(256, Math.floor(Number(body?.max_tokens) || 1024)));
+    const prompt = `Describe this figure from ${row.docidentifier}${context ? ` (${context})` : ""} for a reader who cannot see it: what is plotted/shown, the axes or structure, and the normative point it makes. 2-3 plain sentences.`;
     let res = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
       try {
@@ -681,12 +739,12 @@ async function handleCaption(env, req) {
             {
               role: "user",
               content: [
-                { type: "text", text: `Describe this figure from ${row.docidentifier}${context ? ` (${context})` : ""} for a reader who cannot see it: what is plotted/shown, the axes or structure, and the normative point it makes. 2-3 plain sentences.` },
+                { type: "text", text: prompt },
                 { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }
               ]
             }
           ],
-          max_tokens: 1024,
+          max_tokens: budget,
           // GLM-5.3-Flash defaults to reasoning_effort "max" when the parameter
           // is absent — max-effort reasoning starves a 1024-token budget and
           // the caption comes back empty (the u:fig-2 straggler)
@@ -695,7 +753,20 @@ async function handleCaption(env, req) {
       } catch {
       }
     }
-    const text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
+    let text = typeof res?.response === "string" ? res.response : res?.choices?.[0]?.message?.content;
+    let model = override ?? roleModel(env, "caption");
+    let viaFallback = false;
+    if (!text?.trim()) {
+      const fb = visionFallbackConfig(env);
+      if (fb) {
+        const out = await visionFallbackComplete(fb, { prompt, b64, mime, maxTokens: budget });
+        if (out) {
+          text = out;
+          model = `fallback:${fb.model}`;
+          viaFallback = true;
+        }
+      }
+    }
     if (!text?.trim()) return err(502, "generation_failed", "vision model returned no description");
     const trimmed = text.trim();
     const cap = 900;
@@ -705,7 +776,7 @@ async function handleCaption(env, req) {
       return end === -1 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, end + 1);
     })();
     if (!dryRun) await writeUnitDescription(env.DB, unitId, desc, docId);
-    return json({ ok: true, unit_id: unitId, doc_id: docId || void 0, model: override ?? roleModel(env, "caption"), dry_run: dryRun || void 0, description: desc });
+    return json({ ok: true, unit_id: unitId, doc_id: docId || void 0, model, max_tokens: budget, fallback: viaFallback || void 0, dry_run: dryRun || void 0, description: desc });
   } catch (e) {
     return err(502, "caption_failed", String(e).slice(0, 200));
   }
