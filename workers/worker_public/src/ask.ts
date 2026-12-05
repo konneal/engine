@@ -1959,7 +1959,7 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
           if (!canonical0.includes(refusalAnswer())) {
             try {
               streamedCompletionBlocks = await completeTables(env.DB, canonical0, usedHits);
-              streamedCompletionBlocks.push(...(await completeFigures(env.DB, canonical0, [...c2.blocks, ...streamedCompletionBlocks], usedHits, q.query)));
+              streamedCompletionBlocks.push(...(await completeFigures(env.DB, canonical0, [...c2.blocks, ...streamedCompletionBlocks], usedHits, q.query, understanding?.docidentifier ?? null)));
               if (streamedCompletionBlocks.length) console.log("streamed completion:", streamedCompletionBlocks.length, "block(s) attached");
             } catch { /* additive — the answer stands without the blocks */ }
           }
@@ -2283,7 +2283,7 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   }
 
   // figure completion (#172) — see ./completion for the rationale
-  completionBlocks.push(...(await completeFigures(env.DB, answer!, [...c2ns.blocks, ...completionBlocks], used, q.query)));
+  completionBlocks.push(...(await completeFigures(env.DB, answer!, [...c2ns.blocks, ...completionBlocks], used, q.query, understanding?.docidentifier ?? null)));
 
   // the blind-answer regeneration (2026-10-03, live on the photo case):
   // the multimodal call can answer AROUND an attached image — a 200 whose

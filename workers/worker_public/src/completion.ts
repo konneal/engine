@@ -59,6 +59,7 @@ export async function completeFigures(
   alreadyAttached: ResolvedBlock[],
   used: Hit[] = [],
   query?: string,
+  namedDoc: string | null = null,
 ): Promise<ResolvedBlock[]> {
   // the model names figures BOTH ways: unit ids (u:fig-3) and bare
   // producer anchors (fig-2a of D 36) — collect both forms; bare
@@ -67,7 +68,15 @@ export async function completeFigures(
   const unitForm = (answer.match(/u:fig[\w.-]*/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   const bareForm = (answer.match(/\bfig-[\w.-]+\b/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   let mentioned = [...new Set([...unitForm, ...bareForm.map((x) => (x.startsWith("u:") ? x : "u:" + x))])].slice(0, 6);
-  // the document behind each mentioned unit — a unit id is shared across publications, so a block resolves within the document that named it
+  // the part the question names ("Figure 2 in OIML R 60-2"): every part of
+  // a family carries the family's number, so without this the completion
+  // attached the sibling part's figures — R 60-1's under a question about
+  // R 60-2 (measured 2026-12-05). The part comes from the understanding's
+  // normalized reference (the text scan keeps only the family); a
+  // family-level or absent reference changes nothing.
+  const namedLabel = namedDoc ? namedDoc.split(":")[0].trim().toUpperCase() : "";
+  const namedPart = namedLabel && /-\d|-[A-Z]\b/.test(namedLabel) ? namedLabel : "";
+  const ofNamedPart = (h: Hit) => !namedPart || String(h.metadata.docidentifier ?? "").toUpperCase().startsWith(namedPart);
   const docOf = new Map<string, UnitKey>();
   // natural prose names figures without any identifier at all — "Figure 3
   // of R 60-2 shows…" (the #172 residual): resolve those by number within
@@ -84,7 +93,7 @@ export async function completeFigures(
   // a hope that the model names an unnameable id
   if (query && /\bfig(ure|s)?\b/i.test(query)) {
     for (const h of used.slice(0, 12)) {
-      if (h.metadata.unit_id && h.metadata.block === "figure") {
+      if (h.metadata.unit_id && h.metadata.block === "figure" && ofNamedPart(h)) {
         mentioned.push(h.metadata.unit_id);
         if (!docOf.has(h.metadata.unit_id)) docOf.set(h.metadata.unit_id, { unit_id: h.metadata.unit_id, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier });
       }
@@ -92,7 +101,7 @@ export async function completeFigures(
     mentioned = [...new Set(mentioned)].slice(0, 6);
   }
   if (proseNums.size) {
-    const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
+    const fams = [...new Set([namedPart, ...used.map((h) => h.metadata.docidentifier).filter(Boolean)].filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
       const rows = await publicationUnitRows(db, "figure", `%${base}%`, 24);

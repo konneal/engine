@@ -77,7 +77,7 @@ import {
   tokenBudget,
   understandQuery,
   usageTotal
-} from "./chunk-JEPZ7SNP.js";
+} from "./chunk-CTSEDLL2.js";
 import {
   CAPACITY_PAUSE_MS,
   embed,
@@ -519,17 +519,20 @@ async function completeTables(db, answer, used) {
   }
   return blocks;
 }
-async function completeFigures(db, answer, alreadyAttached, used = [], query) {
+async function completeFigures(db, answer, alreadyAttached, used = [], query, namedDoc = null) {
   const unitForm = (answer.match(/u:fig[\w.-]*/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   const bareForm = (answer.match(/\bfig-[\w.-]+\b/g) ?? []).map((x) => x.replace(/[.,;:)]+$/, ""));
   let mentioned = [.../* @__PURE__ */ new Set([...unitForm, ...bareForm.map((x) => x.startsWith("u:") ? x : "u:" + x)])].slice(0, 6);
+  const namedLabel = namedDoc ? namedDoc.split(":")[0].trim().toUpperCase() : "";
+  const namedPart = namedLabel && /-\d|-[A-Z]\b/.test(namedLabel) ? namedLabel : "";
+  const ofNamedPart = (h) => !namedPart || String(h.metadata.docidentifier ?? "").toUpperCase().startsWith(namedPart);
   const docOf = /* @__PURE__ */ new Map();
   const proseNums = new Set(
     (answer.match(/\bFig(?:ure|\.)s?\s*([0-9]{1,2}[a-z]?)/g) ?? []).map((x) => x.replace(/\bFig(?:ure|\.)s?\s*/i, "").toLowerCase())
   );
   if (query && /\bfig(ure|s)?\b/i.test(query)) {
     for (const h of used.slice(0, 12)) {
-      if (h.metadata.unit_id && h.metadata.block === "figure") {
+      if (h.metadata.unit_id && h.metadata.block === "figure" && ofNamedPart(h)) {
         mentioned.push(h.metadata.unit_id);
         if (!docOf.has(h.metadata.unit_id)) docOf.set(h.metadata.unit_id, { unit_id: h.metadata.unit_id, doc_id: h.metadata.doc_id, docidentifier: h.metadata.docidentifier });
       }
@@ -537,7 +540,7 @@ async function completeFigures(db, answer, alreadyAttached, used = [], query) {
     mentioned = [...new Set(mentioned)].slice(0, 6);
   }
   if (proseNums.size) {
-    const fams = [...new Set(used.map((h) => h.metadata.docidentifier).filter(Boolean))].slice(0, 3);
+    const fams = [...new Set([namedPart, ...used.map((h) => h.metadata.docidentifier).filter(Boolean)].filter(Boolean))].slice(0, 3);
     for (const fam of fams) {
       const base = String(fam).replace(/\s*\([A-Z]\)\s*$/, "").split(":")[0].trim();
       const rows = await publicationUnitRows(db, "figure", `%${base}%`, 24);
@@ -3451,7 +3454,7 @@ ${doc.text}` }
         if (!canonical0.includes(refusalAnswer())) {
           try {
             streamedCompletionBlocks = await completeTables(env.DB, canonical0, usedHits);
-            streamedCompletionBlocks.push(...await completeFigures(env.DB, canonical0, [...c2.blocks, ...streamedCompletionBlocks], usedHits, q2.query));
+            streamedCompletionBlocks.push(...await completeFigures(env.DB, canonical0, [...c2.blocks, ...streamedCompletionBlocks], usedHits, q2.query, understanding?.docidentifier ?? null));
             if (streamedCompletionBlocks.length) console.log("streamed completion:", streamedCompletionBlocks.length, "block(s) attached");
           } catch {
           }
@@ -3684,7 +3687,7 @@ ${doc.text}` }
       completionBlocks = await completeTables(env.DB, answer, used);
       if (completionBlocks.length) console.log("contract completion:", completionBlocks.length, "table block(s) attached server-side");
     }
-    completionBlocks.push(...await completeFigures(env.DB, answer, [...c2ns.blocks, ...completionBlocks], used, q2.query));
+    completionBlocks.push(...await completeFigures(env.DB, answer, [...c2ns.blocks, ...completionBlocks], used, q2.query, understanding?.docidentifier ?? null));
     if (register?.rows?.length && answer.includes(refusalAnswer())) {
       console.log("blind-answer: the register note carried rows but the answer refused \u2014 regenerating once");
       mark("Re-answering from the register results");

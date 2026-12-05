@@ -23043,15 +23043,20 @@ var figureSeat = {
         const dn = String(h.metadata.doc_number ?? "");
         if (dn) counts.set(dn, (counts.get(dn) ?? 0) + 1);
       }
-      const docNumber = c.u?.doc_number ?? [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-      if (!docNumber) return;
+      const namedDoc = String(c.u?.docidentifier ?? "").trim();
+      const number = String(c.u?.doc_number ?? "");
+      const byIdentifier = /-\d|-[A-Z]\b/.test(namedDoc.replace(/:\d{4}.*$/, ""));
+      const scope = byIdentifier ? namedDoc : number || [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (!scope) return;
       const seated = new Set(
         c.finalHits.filter((h) => h.metadata.block === "figure").map((h) => String(h.metadata.unit_id ?? h.id))
       );
-      const rows = await portStore(c.env).prepare(
-        `SELECT id, doc_id, docidentifier, clause_anchor, clause_title, doc_number, edition, language, status, corpus, tier, text, unit_id
-           FROM chunks WHERE doc_number = ?1 AND block = 'figure' AND unit_id IS NOT NULL LIMIT 3`
-      ).bind(String(docNumber)).all();
+      const cols = "id, doc_id, docidentifier, clause_anchor, clause_title, doc_number, edition, language, status, corpus, tier, text, unit_id";
+      const store = portStore(c.env);
+      let rows = byIdentifier ? await store.prepare(`SELECT ${cols} FROM chunks WHERE docidentifier LIKE ?1 AND block = 'figure' AND unit_id IS NOT NULL ORDER BY clause_anchor LIMIT 3`).bind(`%${namedDoc}`).all() : await store.prepare(`SELECT ${cols} FROM chunks WHERE doc_number = ?1 AND block = 'figure' AND unit_id IS NOT NULL LIMIT 3`).bind(String(scope)).all();
+      if (byIdentifier && !(rows.results ?? []).length && number) {
+        rows = await store.prepare(`SELECT ${cols} FROM chunks WHERE doc_number = ?1 AND block = 'figure' AND unit_id IS NOT NULL LIMIT 3`).bind(number).all();
+      }
       const fresh = [];
       for (const r of rows.results ?? []) {
         if (seated.has(String(r.unit_id))) continue;
@@ -23063,7 +23068,7 @@ var figureSeat = {
           metadata: {
             doc_id: String(r.doc_id ?? ""),
             docidentifier: String(r.docidentifier ?? ""),
-            doc_number: String(r.doc_number ?? docNumber),
+            doc_number: String(r.doc_number ?? number ?? scope),
             clause_anchor: r.clause_anchor ? String(r.clause_anchor) : void 0,
             clause_title: r.clause_title ? String(r.clause_title) : void 0,
             edition: r.edition ? String(r.edition) : void 0,
@@ -23078,7 +23083,7 @@ var figureSeat = {
       }
       if (!fresh.length) return;
       c.finalHits = [...fresh, ...c.finalHits];
-      console.log("figure-seat: seated", fresh.length, "figure chunk(s) of doc", docNumber);
+      console.log("figure-seat: seated", fresh.length, "figure chunk(s) of", byIdentifier ? namedDoc : "doc " + scope, byIdentifier ? "(named)" : "");
     } catch {
     }
   }
