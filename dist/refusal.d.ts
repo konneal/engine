@@ -17,6 +17,11 @@ export interface RefusalScope {
     conversational?: boolean;
     /** the answer carries citations */
     cited?: boolean;
+    /** the caller's guard found the reply OPENING with a redirect offer and
+     *  a bounded regeneration did not clear it (answerGuards.redirectOffer):
+     *  the opening offer is not content, whatever it cites — the cited
+     *  exemption is for real answers, so the pin replaces that sentence */
+    offerLed?: boolean;
 }
 /** Normalize a refusal-shaped answer to the pinned sentence. A drift
  *  refusal occupies its own sentence: swap that sentence (preface
