@@ -77,6 +77,11 @@ export interface RefusalScope {
   conversational?: boolean;
   /** the answer carries citations */
   cited?: boolean;
+  /** the caller's guard found the reply OPENING with a redirect offer and
+   *  a bounded regeneration did not clear it (answerGuards.redirectOffer):
+   *  the opening offer is not content, whatever it cites — the cited
+   *  exemption is for real answers, so the pin replaces that sentence */
+  offerLed?: boolean;
 }
 
 /** A whole-sentence redirect offer in ONE sentence, first person:
@@ -106,6 +111,20 @@ function redirectOfferSentences(answer: string): Array<[number, number]> {
 export function canonicalRefusal(answer: string, scope?: RefusalScope): string {
   const CANON = refusalAnswer();
   if (answer.includes(CANON)) return answer;
+  if (scope?.offerLed && !scope.conversational) {
+    // the reply opens with a menu and already had its one regeneration:
+    // the opening sentence goes, the pin stands in its place
+    const start = answer.search(/\S/);
+    if (start !== -1) {
+      const body = answer.slice(start).replace(/^[#*_>\s]+/, "");
+      const lead = answer.length - body.length;
+      const term = body.search(/[.!?\n]/);
+      let openerEnd = term === -1 ? answer.length : lead + term + 1;
+      // the opener's closing markdown decoration goes with it
+      while (/[*_]/.test(answer[openerEnd] ?? "")) openerEnd += 1;
+      return answer.slice(0, start) + CANON + answer.slice(openerEnd);
+    }
+  }
   const { variant: REFUSAL_VARIANT, drift: REFUSAL_DRIFT } = refusalPatterns(P().publisher.name);
   const variant = answer.match(REFUSAL_VARIANT);
   if (variant) return answer.replace(variant[0], CANON);

@@ -209,3 +209,31 @@ test("refusalShaped: cited content answers are never refusal-shaped (the excise 
 test("refusalShaped: conversational intent keeps chips servable", () => {
   assert.equal(refusalShaped("Hello there!", { cited: false, conversational: true }), false);
 });
+
+// ── the offer-led reply (2026-12-06): the caller's guard found the draft
+//    OPENING with a menu and its one regeneration did not clear it ──
+
+test("offerLed: the opening offer is replaced by the pin, whatever it cites", () => {
+  const menu = "I can answer questions about OIML publications instead — for example legal-metrology Recommendations [OIML B 6].\n\nDocuments, Guides and the certificate register are all indexed.";
+  const out = canonicalRefusal(menu, { cited: true, conversational: false, offerLed: true });
+  assert.ok(out.startsWith(REFUSAL_ANSWER), "the pin leads");
+  assert.ok(!out.includes("I can answer questions about"), "the opening offer is gone");
+  assert.ok(out.includes("Documents, Guides and the certificate register"), "the text after the opener survives");
+});
+
+test("offerLed: a bold opener, and a menu that runs to the end of the reply", () => {
+  const bold = canonicalRefusal("**I can help instead with OIML publications — for example the logo rules [OIML B 3 §4].** More menu text.", { offerLed: true });
+  assert.equal(bold, `${REFUSAL_ANSWER} More menu text.`);
+  const whole = canonicalRefusal("I can answer questions about OIML publications instead.", { offerLed: true });
+  assert.equal(whole, REFUSAL_ANSWER);
+});
+
+test("offerLed controls: the pin already present, a conversational turn, and the plain cited offer", () => {
+  const pinned = `${REFUSAL_ANSWER} I can answer questions about OIML publications instead.`;
+  assert.equal(canonicalRefusal(pinned, { offerLed: true }), pinned, "a reply that already carries the pin is untouched");
+  const menu = "I can answer questions about OIML publications instead.";
+  assert.equal(canonicalRefusal(menu, { offerLed: true, conversational: true }), menu, "a conversational turn's offer is its answer");
+  // the wall's default for a cited offer is unchanged: content
+  const cited = "I can help with questions about OIML publications [1]. R 60 covers load cells [2].";
+  assert.equal(canonicalRefusal(cited, { cited: true, conversational: false }), cited);
+});

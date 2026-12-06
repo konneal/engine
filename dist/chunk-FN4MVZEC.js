@@ -99,7 +99,7 @@ import {
   exciseMisplacedPin,
   refusalAnswer,
   refusalShaped
-} from "./chunk-ETLSWSZ7.js";
+} from "./chunk-S3VDNQTH.js";
 import {
   entitlementScope,
   requestSalt,
@@ -2248,6 +2248,24 @@ function intentPreamble(t) {
   return !/\[\[u:|\[\^?\d+\]|\b\d+\.\d+\b/.test(s);
 }
 var INTENT_PREAMBLE_NOTICE = "Correction notice: your draft announced a plan ('I'll look up \u2026') instead of answering. Do not narrate intent \u2014 answer the question NOW from the retrieved passages: give the values, clause references and citations the question asks for.";
+var OFFER_VERB = /\b(?:can|could|will|would|able to|here for|available for)\b/i;
+var HELP_VERB = /\b(?:help|answer|assist|offer)\b/i;
+function redirectOffer(t) {
+  const s = (t ?? "").replace(/^[#*_>\s]+/, "");
+  if (!/^I\b/i.test(s)) return false;
+  const end = s.search(/[.!?\n]/);
+  const first = end === -1 ? s : s.slice(0, end + 1);
+  if (!OFFER_VERB.test(first)) return false;
+  if (/\bquestions? (?:about|on)\b/i.test(first)) return true;
+  return HELP_VERB.test(first) && /\binstead\b(?! of)/i.test(first);
+}
+var REDIRECT_OFFER_NOTICE = "Correction notice: your draft only offered to answer other questions ('I can answer questions about \u2026 instead') and did not answer this one. If the retrieved passages answer the question, answer it now from them and cite the clause for every claim. If they do not, reply with exactly the refusal sentence you were given, and offer no menu of other topics.";
+function guardViolation(t) {
+  if (toolNarration(t)) return TOOL_NARRATION_NOTICE;
+  if (intentPreamble(t)) return INTENT_PREAMBLE_NOTICE;
+  if (redirectOffer(t)) return REDIRECT_OFFER_NOTICE;
+  return null;
+}
 
 // workers/worker_public/src/ask.ts
 function userImageDataUrl(body) {
@@ -2658,7 +2676,7 @@ async function handleAsk(env, ctx, req, tier, key) {
     }
     let understanding = null;
     const answerCites = (t) => /\[[^\]]+\]/.test(t);
-    const refusalScope = (cited) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge });
+    const refusalScope = (cited, offerLed = false) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge, ...offerLed ? { offerLed: true } : {} });
     let optimisticVec = null;
     let optimisticHits = [];
     const t0 = Date.now();
@@ -3353,13 +3371,14 @@ ${doc.text}` }
             }
             if (full.length < 80) continue;
             headSettled = true;
-            if (toolNarration(full) || intentPreamble(full)) {
-              console.log(toolNarration(full) ? "tool-narration(stream): regenerating once" : "intent-preamble(stream): regenerating once");
+            const headViolation = guardViolation(full);
+            if (headViolation) {
+              console.log(`${toolNarration(full) ? "tool-narration" : intentPreamble(full) ? "intent-preamble" : "redirect-offer"}(stream): regenerating once`);
               streamRestarts += 1;
               send({ type: "retry" });
               const regen = await generateStream(env, model, [
                 ...messages,
-                { role: "system", content: toolNarration(full) ? TOOL_NARRATION_NOTICE : INTENT_PREAMBLE_NOTICE }
+                { role: "system", content: headViolation }
               ], routeEffort(routed.route));
               if (regen) {
                 full = "";
@@ -3376,7 +3395,7 @@ ${doc.text}` }
           }
           if (!headSettled) {
             headSettled = true;
-            if (!toolNarration(full) && !intentPreamble(full)) send({ type: "token", v: full });
+            if (!guardViolation(full)) send({ type: "token", v: full });
           }
         } catch {
         }
@@ -3436,7 +3455,9 @@ ${doc.text}` }
             send({ type: "token", v: refusalAnswer() });
           }
         }
-        let canonical0 = exciseMisplacedPin(canonicalRefusal(full.replace(/^TOOL [a-z_.]+.*$\n?/gm, "").replace(/^\n+/, ""), refusalScope(answerCites(full))), answerCites(full));
+        const offerLed = redirectOffer(full);
+        const streamedCites = offerLed ? false : answerCites(full);
+        let canonical0 = exciseMisplacedPin(canonicalRefusal(full.replace(/^TOOL [a-z_.]+.*$\n?/gm, "").replace(/^\n+/, ""), refusalScope(streamedCites, offerLed)), streamedCites);
         const c2 = canonical0.includes(refusalAnswer()) ? { text: canonical0, blocks: [], dropped: [] } : await contractV2(env.DB, canonical0, usedHits);
         let streamedCompletionBlocks = [];
         let streamedDecisions;
@@ -3613,20 +3634,26 @@ ${doc.text}` }
         );
         return nums.filter((n) => tableNums.has(n)).length >= 2;
       })();
-      if (anchors.violations.length > 0 || retyped || unreferenced || toolNarration(answer) || intentPreamble(answer)) {
-        console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer), "; intentPreamble:", intentPreamble(answer), "\u2014 regenerating");
+      const offerLed0 = redirectOffer(answer);
+      const guardNote = guardViolation(answer);
+      if (anchors.violations.length > 0 || retyped || unreferenced || guardNote) {
+        console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer), "; intentPreamble:", intentPreamble(answer), "; redirectOffer:", offerLed0, "\u2014 regenerating");
         const tableUnitId = unreferenced ? used.find((h) => h.metadata.unit_id && h.metadata.block === "table")?.metadata.unit_id : void 0;
-        const note = toolNarration(answer) ? TOOL_NARRATION_NOTICE : intentPreamble(answer) ? INTENT_PREAMBLE_NOTICE : retyped || unreferenced ? `Correction notice: your draft reproduced a table as markdown or presented a served table's data without its reference. Rewrite the answer: describe the table in prose, cite the clause, and write the reference token [[u:${tableUnitId ?? "<unit id>"}]] exactly where the table belongs. Do not render any table as markdown.` : ANCHOR_CORRECTION_NOTE;
+        const note = guardNote ? guardNote : retyped || unreferenced ? `Correction notice: your draft reproduced a table as markdown or presented a served table's data without its reference. Rewrite the answer: describe the table in prose, cite the clause, and write the reference token [[u:${tableUnitId ?? "<unit id>"}]] exactly where the table belongs. Do not render any table as markdown.` : ANCHOR_CORRECTION_NOTE;
         generateRetries += 1;
         const corrected = await generateOnce(env, model, [...messages, { role: "system", content: note }], routeEffort(routed.route));
         if (corrected) {
           const correctedAnswer = canonicalRefusal(corrected, refusalScope(answerCites(corrected)));
           const retryAnchors = checkQuoteAnchors(correctedAnswer, used.map((h) => h.text));
           const retryRetyped = tableRetyped(correctedAnswer, hasTableUnit);
-          if (retryAnchors.violations.length < anchors.violations.length || !retryRetyped && retyped || unreferenced && correctedAnswer.includes("[[u:") || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer)) {
+          if (retryAnchors.violations.length < anchors.violations.length || !retryRetyped && retyped || unreferenced && correctedAnswer.includes("[[u:") || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer) || !redirectOffer(correctedAnswer)) {
             answer = correctedAnswer;
           }
         }
+      }
+      if (offerLed0 && redirectOffer(answer)) {
+        console.log("redirect-offer: the regeneration still opened with a menu \u2014 the pin replaces the opening offer");
+        answer = canonicalRefusal(answer, refusalScope(false, true));
       }
     }
     if (answer && !escalateAnswer && !registerOwns && !answer.includes(refusalAnswer())) {

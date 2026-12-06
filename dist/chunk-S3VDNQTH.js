@@ -67,6 +67,17 @@ function redirectOfferSentences(answer) {
 function canonicalRefusal(answer, scope) {
   const CANON = refusalAnswer();
   if (answer.includes(CANON)) return answer;
+  if (scope?.offerLed && !scope.conversational) {
+    const start = answer.search(/\S/);
+    if (start !== -1) {
+      const body = answer.slice(start).replace(/^[#*_>\s]+/, "");
+      const lead = answer.length - body.length;
+      const term = body.search(/[.!?\n]/);
+      let openerEnd = term === -1 ? answer.length : lead + term + 1;
+      while (/[*_]/.test(answer[openerEnd] ?? "")) openerEnd += 1;
+      return answer.slice(0, start) + CANON + answer.slice(openerEnd);
+    }
+  }
   const { variant: REFUSAL_VARIANT, drift: REFUSAL_DRIFT } = refusalPatterns(P().publisher.name);
   const variant = answer.match(REFUSAL_VARIANT);
   if (variant) return answer.replace(variant[0], CANON);
