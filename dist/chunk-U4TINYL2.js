@@ -92,6 +92,29 @@ function canonicalRefusal(answer, scope) {
   }
   return answer;
 }
+function residualAfterPin(answer) {
+  const CANON = refusalAnswer();
+  const i = answer.indexOf(CANON);
+  const rest = ((i === -1 ? "" : answer.slice(0, i)) + " " + answer.slice(i + CANON.length)).trim();
+  const offers = redirectOfferSentences(rest);
+  let residual = rest;
+  for (const [s, e] of [...offers].reverse()) residual = residual.slice(0, s) + residual.slice(e);
+  const offer = offers.length ? rest.slice(offers[0][0], offers[0][1]).trim() : "";
+  return { canonAt: i, residual, offer };
+}
+function mixedRefusal(answer, minResidual = 60) {
+  const CANON = refusalAnswer();
+  if (!answer.includes(CANON)) return false;
+  const { residual } = residualAfterPin(answer);
+  return residual.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= minResidual;
+}
+var MIXED_REFUSAL_NOTICE = "Correction notice: your draft both refused and answered \u2014 it contains the refusal sentence and substantive content together. Choose ONE: if the retrieved passages answer the question, answer it from them and cite the clause for every claim, WITHOUT any refusal sentence; if they do not, reply with ONLY the refusal sentence and nothing else.";
+function pureRefusal(answer) {
+  const CANON = refusalAnswer();
+  if (!answer.includes(CANON)) return answer;
+  const { offer } = residualAfterPin(answer);
+  return offer ? `${CANON} ${offer}` : CANON;
+}
 function exciseMisplacedPin(answer, cites) {
   if (!cites) return answer;
   const CANON = refusalAnswer();
@@ -119,6 +142,9 @@ function refusalShaped(answer, scope) {
 export {
   refusalAnswer,
   canonicalRefusal,
+  mixedRefusal,
+  MIXED_REFUSAL_NOTICE,
+  pureRefusal,
   exciseMisplacedPin,
   cacheableAnswer,
   refusalShaped

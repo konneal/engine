@@ -140,6 +140,47 @@ export function canonicalRefusal(answer: string, scope?: RefusalScope): string {
   return answer;
 }
 
+/** The lawful remainder of a refusal: the redirect offer family, which
+ *  the wall has always let follow the pin. Everything else after a pin
+ *  is content the refusal contradicts. */
+function residualAfterPin(answer: string): { canonAt: number; residual: string; offer: string } {
+  const CANON = refusalAnswer();
+  const i = answer.indexOf(CANON);
+  const rest = ((i === -1 ? "" : answer.slice(0, i)) + " " + answer.slice(i + CANON.length)).trim();
+  const offers = redirectOfferSentences(rest);
+  let residual = rest;
+  for (const [s, e] of [...offers].reverse()) residual = residual.slice(0, s) + residual.slice(e);
+  const offer = offers.length ? rest.slice(offers[0][0], offers[0][1]).trim() : "";
+  return { canonAt: i, residual, offer };
+}
+
+/** A draft that both REFUSED and ANSWERED (2026-12-07: "Explain what the
+ *  OIML is" drew the pin plus a textbook paragraph in 4 of 10 draws —
+ *  the window held only scattered clause fragments, the model said it
+ *  had no information, then wrote its own anyway). A refusal is the pin
+ *  plus at most a redirect tail: ~60 characters of anything else makes
+ *  the answer self-contradictory. The JSON lane regenerates once with
+ *  MIXED_REFUSAL_NOTICE; a still-mixed answer is normalized by
+ *  pureRefusal. */
+export function mixedRefusal(answer: string, minResidual = 60): boolean {
+  const CANON = refusalAnswer();
+  if (!answer.includes(CANON)) return false;
+  const { residual } = residualAfterPin(answer);
+  return residual.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= minResidual;
+}
+
+export const MIXED_REFUSAL_NOTICE =
+  "Correction notice: your draft both refused and answered — it contains the refusal sentence and substantive content together. Choose ONE: if the retrieved passages answer the question, answer it from them and cite the clause for every claim, WITHOUT any refusal sentence; if they do not, reply with ONLY the refusal sentence and nothing else.";
+
+/** The pin and the first redirect offer, nothing substantive: what a
+ *  still-mixed draft is served as. */
+export function pureRefusal(answer: string): string {
+  const CANON = refusalAnswer();
+  if (!answer.includes(CANON)) return answer;
+  const { offer } = residualAfterPin(answer);
+  return offer ? `${CANON} ${offer}` : CANON;
+}
+
 
 /** The misplaced-pin wall (2026-10-10): an answer that actually cites
  *  passages is NOT a refusal — but the model sometimes drops the

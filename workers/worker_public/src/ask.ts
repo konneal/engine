@@ -17,7 +17,7 @@ import { reflect } from "./reflect";
 import { scoreFaithfulness } from "./faithfulness";
 import { entailmentVerdict } from "./entailment";
 import { checkQuoteAnchors, ANCHOR_CORRECTION_NOTE } from "./anchors";
-import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, refusalShaped } from "./refusal";
+import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, refusalShaped, mixedRefusal, pureRefusal, MIXED_REFUSAL_NOTICE } from "./refusal";
 import { docOverviewInstruction, docOverviewRefusal } from "./docOverview";
 import { contractV2, tableRetyped } from "./refs";
 import { completeTables, completeFigures } from "./completion";
@@ -1821,11 +1821,16 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
             for await (const tok of sseTokens(stream, stats)) {
               full += tok;
               if (headSettled) { send({ type: "token", v: tok }); continue; }
-              if (full.length < 80) continue;
+              // a head that opens with the pin may be growing a contradictory
+              // answer (the pin, then the model's own knowledge): wait for
+              // enough of what follows before ruling on it
+              const pinFirst = full.trimStart().startsWith(refusalAnswer());
+              if (full.length < (pinFirst ? 240 : 80)) continue;
               headSettled = true;
-              const headViolation = guardViolation(full);
+              const headMixed = pinFirst && mixedRefusal(full, 40);
+              const headViolation = headMixed ? MIXED_REFUSAL_NOTICE : guardViolation(full);
               if (headViolation) {
-                console.log(`${toolNarration(full) ? "tool-narration" : intentPreamble(full) ? "intent-preamble" : "redirect-offer"}(stream): regenerating once`);
+                console.log(`${headMixed ? "mixed-refusal" : toolNarration(full) ? "tool-narration" : intentPreamble(full) ? "intent-preamble" : "redirect-offer"}(stream): regenerating once`);
                 streamRestarts += 1;
                 send({ type: "retry" });
                 const regen = await generateStream(env, model, [
@@ -1936,6 +1941,12 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
           const offerLed = redirectOffer(full);
           const streamedCites = offerLed ? false : answerCites(full);
           let canonical0 = exciseMisplacedPin(canonicalRefusal(full.replace(/^TOOL [a-z_.]+.*$\n?/gm, "").replace(/^\n+/, ""), refusalScope(streamedCites, offerLed)), streamedCites);
+          // the head guard rules only on a pin-first mix; a mix that grew
+          // behind the head is normalized here — the pin stands, the rest goes
+          if (mixedRefusal(canonical0)) {
+            console.log("mixed-refusal(stream): content beside the pin — served as the pin");
+            canonical0 = pureRefusal(canonical0);
+          }
           // answer contract v2: validate [[u:]] refs, resolve typed blocks
           const c2 = canonical0.includes(refusalAnswer())
             ? { text: canonical0, blocks: [], dropped: [] as string[] }
@@ -2177,9 +2188,13 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
     // a draft that OPENS with a menu ("I can answer questions about …
     // instead") has not answered the question, whatever it cites
     const offerLed0 = redirectOffer(answer!);
+    // a draft that both refused and answered contradicts itself: the
+    // regeneration must choose (exciseMisplacedPin above already resolved
+    // the CITED mix in favour of the content; this is the uncited one)
+    const mixed0 = mixedRefusal(answer!);
     const guardNote = guardViolation(answer!);
-    if (anchors.violations.length > 0 || retyped || unreferenced || guardNote) {
-      console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer!), "; intentPreamble:", intentPreamble(answer!), "; redirectOffer:", offerLed0, "— regenerating");
+    if (anchors.violations.length > 0 || retyped || unreferenced || guardNote || mixed0) {
+      console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer!), "; intentPreamble:", intentPreamble(answer!), "; redirectOffer:", offerLed0, "; mixedRefusal:", mixed0, "— regenerating");
       // name the EXACT unit the token must reference — a generic note
       // leaves the model guessing which id to write
       const tableUnitId = unreferenced
@@ -2187,6 +2202,8 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
         : undefined;
       const note = guardNote
         ? guardNote
+        : mixed0
+        ? MIXED_REFUSAL_NOTICE
         : retyped || unreferenced
         ? `Correction notice: your draft reproduced a table as markdown or presented a served table's data without its reference. Rewrite the answer: describe the table in prose, cite the clause, and write the reference token [[u:${tableUnitId ?? "<unit id>"}]] exactly where the table belongs. Do not render any table as markdown.`
         : ANCHOR_CORRECTION_NOTE;
@@ -2196,7 +2213,10 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
         const correctedAnswer = canonicalRefusal(corrected!, refusalScope(answerCites(corrected!)));
         const retryAnchors = checkQuoteAnchors(correctedAnswer, used.map((h: Hit) => h.text));
         const retryRetyped = tableRetyped(correctedAnswer, hasTableUnit);
-        if (retryAnchors.violations.length < anchors.violations.length || (!retryRetyped && retyped) || (unreferenced && correctedAnswer.includes("[[u:")) || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer) || !redirectOffer(correctedAnswer)) {
+        // a still-mixed correction is no resolution: it must not replace
+        // the draft on the strength of the other clauses alone
+        const resolvesMix = !mixed0 || !mixedRefusal(correctedAnswer);
+        if (resolvesMix && (retryAnchors.violations.length < anchors.violations.length || (!retryRetyped && retyped) || (unreferenced && correctedAnswer.includes("[[u:")) || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer) || !redirectOffer(correctedAnswer))) {
           answer = correctedAnswer;
         }
       }
@@ -2208,6 +2228,12 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
     if (offerLed0 && redirectOffer(answer!)) {
       console.log("redirect-offer: the regeneration still opened with a menu — the pin replaces the opening offer");
       answer = canonicalRefusal(answer!, refusalScope(false, true));
+    }
+    // a refusal is the pin plus at most a redirect tail: whatever the
+    // regenerations left beside the pin is not served
+    if (mixedRefusal(answer!)) {
+      console.log("mixed-refusal: the draft still both refused and answered — served as the pin");
+      answer = pureRefusal(answer!);
     }
     // contract COMPLETION (the verdict-block philosophy): if the answer
     // presents a served table's data and the model still did not write

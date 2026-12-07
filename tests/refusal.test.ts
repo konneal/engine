@@ -4,7 +4,7 @@
 // stripping, no build step): node --test tests/refusal.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, refusalAnswer, refusalShaped } from "../workers/worker_public/src/refusal.ts";
+import { cacheableAnswer, canonicalRefusal, exciseMisplacedPin, mixedRefusal, pureRefusal, refusalAnswer, refusalShaped } from "../workers/worker_public/src/refusal.ts";
 import { setProfile } from "../workers/worker_public/src/profile.ts";
 import { PROFILE } from "../workers/worker_public/src/profile.gen.ts";
 
@@ -236,4 +236,33 @@ test("offerLed controls: the pin already present, a conversational turn, and the
   // the wall's default for a cited offer is unchanged: content
   const cited = "I can help with questions about OIML publications [1]. R 60 covers load cells [2].";
   assert.equal(canonicalRefusal(cited, { cited: true, conversational: false }), cited);
+});
+
+// ── the mixed refusal (2026-12-07): a draft that both refused and
+//    answered — the pin, then the model's own knowledge beside it ──
+
+test("mixedRefusal catches the pin-plus-content shapes", () => {
+  const pin = REFUSAL_ANSWER;
+  assert.equal(mixedRefusal(`${pin}\n\nThe **OIML** is the International Organization of Legal Metrology — a worldwide intergovernmental treaty organisation established in 1955 that harmonises regulations.`), true, "the observed org-question shape");
+  assert.equal(mixedRefusal(`OIML stands for the International Organization of Legal Metrology — a worldwide intergovernmental treaty organization established in 1955. ${pin}`), true, "content first, the pin after it");
+  assert.equal(mixedRefusal(`${pin} The OIML is an intergovernmental organisation with members from many countries around the world.`), true);
+});
+
+test("mixedRefusal passes a true refusal and its lawful tail", () => {
+  const pin = REFUSAL_ANSWER;
+  assert.equal(mixedRefusal(pin), false);
+  assert.equal(mixedRefusal(`${pin} I can answer questions about OIML publications instead — for example legal-metrology Recommendations, Documents and Guides.`), false, "the redirect tail is lawful");
+  assert.equal(mixedRefusal(`${pin} I can answer questions about OIML publications instead — for example the certificate register. What would you like to know?`), false);
+  assert.equal(mixedRefusal("OIML R 60:2021 governs; the limit is 5 000 [OIML R 60-1 §5.1.2]."), false, "a normal answer is untouched");
+  assert.equal(mixedRefusal(""), false);
+});
+
+test("pureRefusal serves the pin and its first redirect offer, and nothing else", () => {
+  const pin = REFUSAL_ANSWER;
+  const offer = "I can answer questions about OIML publications instead — for example legal-metrology Recommendations.";
+  assert.equal(pureRefusal(`${pin}\n\nThe **OIML** is the International Organization of Legal Metrology — a treaty organisation.`), pin);
+  assert.equal(pureRefusal(`${pin} The OIML is an organisation. ${offer}`), `${pin} ${offer}`);
+  assert.equal(pureRefusal(`The OIML is an organisation. ${pin}`), pin, "content before the pin goes");
+  assert.equal(pureRefusal(pin), pin);
+  assert.equal(pureRefusal("OIML R 60 covers load cells."), "OIML R 60 covers load cells.", "no pin — untouched");
 });
