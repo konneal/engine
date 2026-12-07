@@ -3666,10 +3666,10 @@ ${doc.text}` }
         console.log("redirect-offer: the regeneration still opened with a menu \u2014 the pin replaces the opening offer");
         answer = canonicalRefusal(answer, refusalScope(false, true));
       }
-      if (mixedRefusal(answer)) {
-        console.log("mixed-refusal: the draft still both refused and answered \u2014 served as the pin");
-        answer = pureRefusal(answer);
-      }
+    }
+    if (answer && mixedRefusal(answer)) {
+      console.log("mixed-refusal: the draft still both refused and answered \u2014 served as the pin");
+      answer = pureRefusal(answer);
     }
     if (answer && !escalateAnswer && !registerOwns && !answer.includes(refusalAnswer())) {
       const reflection = await reflect(env.AI, roleModel(env, "grader"), q2.query, answer, used.map((h) => h.text), promptNotes);
