@@ -2229,12 +2229,6 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
       console.log("redirect-offer: the regeneration still opened with a menu — the pin replaces the opening offer");
       answer = canonicalRefusal(answer!, refusalScope(false, true));
     }
-    // a refusal is the pin plus at most a redirect tail: whatever the
-    // regenerations left beside the pin is not served
-    if (mixedRefusal(answer!)) {
-      console.log("mixed-refusal: the draft still both refused and answered — served as the pin");
-      answer = pureRefusal(answer!);
-    }
     // contract COMPLETION (the verdict-block philosophy): if the answer
     // presents a served table's data and the model still did not write
     // the reference after the corrected retry, the worker attaches the
@@ -2246,6 +2240,16 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
     // model didn't reference it — the block is additive (the renderer
     // shows it from the producer's payload regardless of the inline
     // token), so there is no reason to condition on number-matching
+  }
+
+  // a refusal is the pin plus at most a redirect tail: whatever the
+  // regenerations left beside the pin is not served. OUTSIDE the no-pin
+  // wrapper — a mixed draft CONTAINS the pin, so a check inside would
+  // never see it (0.2.202's placement bug: 2/16 identity draws served a
+  // textbook paragraph beside the pin, unnormalized)
+  if (answer && mixedRefusal(answer!)) {
+    console.log("mixed-refusal: the draft still both refused and answered — served as the pin");
+    answer = pureRefusal(answer!);
   }
 
   // ── Self-RAG reflection loop ──
