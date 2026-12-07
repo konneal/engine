@@ -28,6 +28,19 @@ export interface RefusalScope {
  *  included) for the pinned one — the redirect tail survives. An answer
  *  outside the refusal family is returned byte-identical. */
 export declare function canonicalRefusal(answer: string, scope?: RefusalScope): string;
+/** A draft that both REFUSED and ANSWERED (2026-12-07: "Explain what the
+ *  OIML is" drew the pin plus a textbook paragraph in 4 of 10 draws —
+ *  the window held only scattered clause fragments, the model said it
+ *  had no information, then wrote its own anyway). A refusal is the pin
+ *  plus at most a redirect tail: ~60 characters of anything else makes
+ *  the answer self-contradictory. The JSON lane regenerates once with
+ *  MIXED_REFUSAL_NOTICE; a still-mixed answer is normalized by
+ *  pureRefusal. */
+export declare function mixedRefusal(answer: string, minResidual?: number): boolean;
+export declare const MIXED_REFUSAL_NOTICE = "Correction notice: your draft both refused and answered \u2014 it contains the refusal sentence and substantive content together. Choose ONE: if the retrieved passages answer the question, answer it from them and cite the clause for every claim, WITHOUT any refusal sentence; if they do not, reply with ONLY the refusal sentence and nothing else.";
+/** The pin and the first redirect offer, nothing substantive: what a
+ *  still-mixed draft is served as. */
+export declare function pureRefusal(answer: string): string;
 /** The misplaced-pin wall (2026-10-10): an answer that actually cites
  *  passages is NOT a refusal — but the model sometimes drops the
  *  pinned sentence into an otherwise-correct, well-cited answer as a

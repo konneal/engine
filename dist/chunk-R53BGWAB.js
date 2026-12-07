@@ -94,12 +94,15 @@ import {
   validateQuery
 } from "./chunk-M4OCMIWU.js";
 import {
+  MIXED_REFUSAL_NOTICE,
   cacheableAnswer,
   canonicalRefusal,
   exciseMisplacedPin,
+  mixedRefusal,
+  pureRefusal,
   refusalAnswer,
   refusalShaped
-} from "./chunk-S3VDNQTH.js";
+} from "./chunk-U4TINYL2.js";
 import {
   entitlementScope,
   requestSalt,
@@ -3369,11 +3372,13 @@ ${doc.text}` }
               send({ type: "token", v: tok });
               continue;
             }
-            if (full.length < 80) continue;
+            const pinFirst = full.trimStart().startsWith(refusalAnswer());
+            if (full.length < (pinFirst ? 240 : 80)) continue;
             headSettled = true;
-            const headViolation = guardViolation(full);
+            const headMixed = pinFirst && mixedRefusal(full, 40);
+            const headViolation = headMixed ? MIXED_REFUSAL_NOTICE : guardViolation(full);
             if (headViolation) {
-              console.log(`${toolNarration(full) ? "tool-narration" : intentPreamble(full) ? "intent-preamble" : "redirect-offer"}(stream): regenerating once`);
+              console.log(`${headMixed ? "mixed-refusal" : toolNarration(full) ? "tool-narration" : intentPreamble(full) ? "intent-preamble" : "redirect-offer"}(stream): regenerating once`);
               streamRestarts += 1;
               send({ type: "retry" });
               const regen = await generateStream(env, model, [
@@ -3458,6 +3463,10 @@ ${doc.text}` }
         const offerLed = redirectOffer(full);
         const streamedCites = offerLed ? false : answerCites(full);
         let canonical0 = exciseMisplacedPin(canonicalRefusal(full.replace(/^TOOL [a-z_.]+.*$\n?/gm, "").replace(/^\n+/, ""), refusalScope(streamedCites, offerLed)), streamedCites);
+        if (mixedRefusal(canonical0)) {
+          console.log("mixed-refusal(stream): content beside the pin \u2014 served as the pin");
+          canonical0 = pureRefusal(canonical0);
+        }
         const c2 = canonical0.includes(refusalAnswer()) ? { text: canonical0, blocks: [], dropped: [] } : await contractV2(env.DB, canonical0, usedHits);
         let streamedCompletionBlocks = [];
         let streamedDecisions;
@@ -3635,18 +3644,20 @@ ${doc.text}` }
         return nums.filter((n) => tableNums.has(n)).length >= 2;
       })();
       const offerLed0 = redirectOffer(answer);
+      const mixed0 = mixedRefusal(answer);
       const guardNote = guardViolation(answer);
-      if (anchors.violations.length > 0 || retyped || unreferenced || guardNote) {
-        console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer), "; intentPreamble:", intentPreamble(answer), "; redirectOffer:", offerLed0, "\u2014 regenerating");
+      if (anchors.violations.length > 0 || retyped || unreferenced || guardNote || mixed0) {
+        console.log("contract check:", anchors.violations.length, "anchor violations; tableRetyped:", retyped, "; tableDataUnreferenced:", unreferenced, "; toolNarration:", toolNarration(answer), "; intentPreamble:", intentPreamble(answer), "; redirectOffer:", offerLed0, "; mixedRefusal:", mixed0, "\u2014 regenerating");
         const tableUnitId = unreferenced ? used.find((h) => h.metadata.unit_id && h.metadata.block === "table")?.metadata.unit_id : void 0;
-        const note = guardNote ? guardNote : retyped || unreferenced ? `Correction notice: your draft reproduced a table as markdown or presented a served table's data without its reference. Rewrite the answer: describe the table in prose, cite the clause, and write the reference token [[u:${tableUnitId ?? "<unit id>"}]] exactly where the table belongs. Do not render any table as markdown.` : ANCHOR_CORRECTION_NOTE;
+        const note = guardNote ? guardNote : mixed0 ? MIXED_REFUSAL_NOTICE : retyped || unreferenced ? `Correction notice: your draft reproduced a table as markdown or presented a served table's data without its reference. Rewrite the answer: describe the table in prose, cite the clause, and write the reference token [[u:${tableUnitId ?? "<unit id>"}]] exactly where the table belongs. Do not render any table as markdown.` : ANCHOR_CORRECTION_NOTE;
         generateRetries += 1;
         const corrected = await generateOnce(env, model, [...messages, { role: "system", content: note }], routeEffort(routed.route));
         if (corrected) {
           const correctedAnswer = canonicalRefusal(corrected, refusalScope(answerCites(corrected)));
           const retryAnchors = checkQuoteAnchors(correctedAnswer, used.map((h) => h.text));
           const retryRetyped = tableRetyped(correctedAnswer, hasTableUnit);
-          if (retryAnchors.violations.length < anchors.violations.length || !retryRetyped && retyped || unreferenced && correctedAnswer.includes("[[u:") || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer) || !redirectOffer(correctedAnswer)) {
+          const resolvesMix = !mixed0 || !mixedRefusal(correctedAnswer);
+          if (resolvesMix && (retryAnchors.violations.length < anchors.violations.length || !retryRetyped && retyped || unreferenced && correctedAnswer.includes("[[u:") || !toolNarration(correctedAnswer) || !intentPreamble(correctedAnswer) || !redirectOffer(correctedAnswer))) {
             answer = correctedAnswer;
           }
         }
@@ -3654,6 +3665,10 @@ ${doc.text}` }
       if (offerLed0 && redirectOffer(answer)) {
         console.log("redirect-offer: the regeneration still opened with a menu \u2014 the pin replaces the opening offer");
         answer = canonicalRefusal(answer, refusalScope(false, true));
+      }
+      if (mixedRefusal(answer)) {
+        console.log("mixed-refusal: the draft still both refused and answered \u2014 served as the pin");
+        answer = pureRefusal(answer);
       }
     }
     if (answer && !escalateAnswer && !registerOwns && !answer.includes(refusalAnswer())) {
