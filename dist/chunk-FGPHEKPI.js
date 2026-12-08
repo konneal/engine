@@ -1,12 +1,19 @@
 import {
-  embed,
-  rerank,
   unitPayloadRows
-} from "./chunk-26AV3XSH.js";
+} from "./chunk-CMXEAUFT.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-M4OCMIWU.js";
+} from "./chunk-CZO5Q6V2.js";
+import {
+  embed,
+  hasLane,
+  portBlobs,
+  portIndex,
+  portModelRunner,
+  portStore,
+  rerank
+} from "./chunk-YXQGR6I4.js";
 import {
   DATASETS,
   LIMITS,
@@ -18,17 +25,10 @@ import {
   roleModel,
   sha256Hex,
   today
-} from "./chunk-5Y3CDK64.js";
+} from "./chunk-T4EAR4GE.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
-import {
-  hasLane,
-  portBlobs,
-  portIndex,
-  portModelRunner,
-  portStore
-} from "./chunk-H6ZULBW2.js";
 
 // node_modules/@pubid/pubid/dist/grammar/engine.js
 var ParseFailed = class extends Error {
@@ -22616,6 +22616,32 @@ var licensedCover = {
   }
 };
 
+// workers/worker_public/src/stages/namedDocShare.ts
+var namedDocShare = {
+  name: "named-doc-share",
+  failure: "additive",
+  when: (c) => !!(c.u?.process_intent && c.u?.doc_number) && !c.opts.sealScope,
+  run: async (c) => {
+    const doc = c.u.doc_number;
+    const present = c.finalHits.filter((h) => h.metadata.doc_number === doc).length;
+    if (present >= THRESHOLDS.namedDocShareSeats) return;
+    const vec = await embed(portModelRunner(c.env), MODELS.embed, c.folded);
+    const matches = await portIndex(c.env, "public").query({
+      vector: vec,
+      topK: THRESHOLDS.namedDocShareK,
+      filter: { doc_number: doc }
+    });
+    const seen = new Set(c.finalHits.map((h) => h.id));
+    const seated = toHits(matches.filter((m) => !seen.has(m.id))).slice(
+      0,
+      Math.max(0, THRESHOLDS.namedDocShareSeats - present)
+    );
+    if (!seated.length) return;
+    c.finalHits = [...c.finalHits, ...seated];
+    console.log("named-doc share: seated", seated.length, "passage(s) of doc", doc, "(", present, "already in window )");
+  }
+};
+
 // workers/worker_public/src/stages/multiQuery.ts
 var RRF_K = 60;
 var multiQuery = {
@@ -23696,6 +23722,7 @@ var STAGES = [
   propagate,
   diversity,
   licensedCover,
+  namedDocShare,
   typedPin,
   sectionDescent,
   dedup,

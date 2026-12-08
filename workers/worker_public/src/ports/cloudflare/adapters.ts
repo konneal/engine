@@ -4,6 +4,7 @@
  *  provider binding type. Zero runtime change: each adapter forwards
  *  to the binding the call sites used to touch directly. */
 import type { ModelRunner, GenerateRequest, GenerateResult } from "../model.ts";
+import { genUsageLine } from "../../ai.ts";
 import type { VectorIndex, VectorMatch, VectorQuery, VectorUpsert } from "../vector.ts";
 import type { Kv } from "../kv.ts";
 import type { Blobs } from "../blobs.ts";
@@ -117,6 +118,11 @@ export function cfModelRunner(ai: unknown): ModelRunner {
       const res: any = await (ai as any).run(req.model, payload);
       if (req.stream && res && typeof res.getReader === "function") return { text: null, stream: res };
       if (req.stream && res?.body && typeof res.body.getReader === "function") return { text: null, stream: res.body };
+      // the token accounting rides the same response (0.2.204): one line
+      // per completed generation — the understanding step and every
+      // other port caller log like generateOnce does
+      const usageLine = genUsageLine(req.model, res);
+      if (usageLine) console.log(usageLine);
       // the decision models answer with a typed answers object — the
       // lossless form is its JSON, which the caller parses
       if (res && typeof res === "object" && res.answers && typeof res.answers === "object") {

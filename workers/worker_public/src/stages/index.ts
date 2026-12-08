@@ -20,6 +20,7 @@ import { graphLane } from "./graphLane.ts";
 import { graphPpr } from "./graphPpr.ts";
 import { licensedLane } from "./licensedLane.ts";
 import { licensedCover } from "./licensedCover.ts";
+import { namedDocShare } from "./namedDocShare.ts";
 import { multiQuery } from "./multiQuery.ts";
 import { subQuery } from "./subQuery.ts";
 import { poolOpen } from "./poolOpen.ts";
@@ -76,6 +77,7 @@ export const STAGES: Stage[] = [
   propagate,
   diversity,
   licensedCover,
+  namedDocShare,
   typedPin,
   sectionDescent,
   dedup,

@@ -185,6 +185,14 @@ var THRESHOLDS = {
    *  family, the test-report symbol list scored 10 against the limits
    *  table's 8 and was pinned — the gate lost the class-B value. */
   typedLabelWeight: 4,
+  /** Named-document share (law 13's composition question, prototype) —
+   *  a process-intent question that NAMES a publication keeps a
+   *  guaranteed share of that publication's passages: the stage fetches
+   *  this many candidates under the document's filter and seats at most
+   *  this many of them into the window (appended after ranking; the
+   *  pool itself stays unscoped — the process answer must survive). */
+  namedDocShareK: 8,
+  namedDocShareSeats: 2,
   /** Typed-pin clause completion — how many of the top-ranked prose
    *  clauses have their typed siblings (table/figure/formula under the
    *  same exact clause) fetched from D1, so the answering object is a
