@@ -24,6 +24,22 @@ function isCapacityError(e) {
   return /3021|rate limit|3040|capacity/i.test(String(e));
 }
 var CAPACITY_PAUSE_MS = 15e3;
+function genUsageLine(model, res) {
+  const u = res?.usage;
+  if (!u || typeof u !== "object") return null;
+  const n = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  const parts = [];
+  const inp = n(u.prompt_tokens);
+  const out = n(u.completion_tokens);
+  const cached = n(u.prompt_cache_hit_tokens);
+  const reasoning = n(u.completion_tokens_details?.reasoning_tokens);
+  if (inp !== null) parts.push(`in=${inp}`);
+  if (out !== null) parts.push(`out=${out}`);
+  if (cached !== null) parts.push(`cached=${cached}`);
+  if (reasoning !== null) parts.push(`reasoning=${reasoning}`);
+  if (!parts.length) return null;
+  return `gen usage: ${model} ${parts.join(" ")}`;
+}
 async function rerank(ai, model, query, texts) {
   const idx = [];
   const nonEmpty = [];
@@ -60,8 +76,16 @@ async function generateOnce(env, model, messages, effort) {
         }),
         new Promise((r) => setTimeout(() => r(null), 12e4))
       ]);
-      if (typeof res?.response === "string" && res.response.trim()) return res.response;
-      if (typeof res?.choices?.[0]?.message?.content === "string" && res.choices[0].message.content.trim()) return res.choices[0].message.content;
+      if (typeof res?.response === "string" && res.response.trim()) {
+        const line = genUsageLine(model, res);
+        if (line) console.log(line);
+        return res.response;
+      }
+      if (typeof res?.choices?.[0]?.message?.content === "string" && res.choices[0].message.content.trim()) {
+        const line = genUsageLine(model, res);
+        if (line) console.log(line);
+        return res.choices[0].message.content;
+      }
       if (attempt === 0) console.error("generate returned empty:", model);
     } catch (e) {
       console.error("generate failed:", model, String(e).slice(0, 120));

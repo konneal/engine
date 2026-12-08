@@ -59,3 +59,23 @@ test("rerank skips empty and whitespace-only texts so one empty vector cannot po
   assert.equal(allEmpty, null);
   assert.equal(called, false);
 });
+
+test("genUsageLine reads the binding's token accounting and stays silent without it", async () => {
+  const { genUsageLine } = await import("../workers/worker_public/src/ai.ts");
+  // the shape Workers AI returns for chat models (non-stream)
+  assert.equal(
+    genUsageLine("m", { response: "x", usage: { prompt_tokens: 12345, completion_tokens: 678 } }),
+    "gen usage: m in=12345 out=678",
+  );
+  // deepseek's cached-prompt and reasoning fields, when the platform carries them
+  assert.equal(
+    genUsageLine("m", { usage: { prompt_tokens: 100, completion_tokens: 50, prompt_cache_hit_tokens: 80, completion_tokens_details: { reasoning_tokens: 30 } } }),
+    "gen usage: m in=100 out=50 cached=80 reasoning=30",
+  );
+  // no usage object / empty object / junk — null, never a thrown error
+  assert.equal(genUsageLine("m", { response: "x" }), null);
+  assert.equal(genUsageLine("m", { usage: {} }), null);
+  assert.equal(genUsageLine("m", { usage: { prompt_tokens: "many" } }), null);
+  assert.equal(genUsageLine("m", null), null);
+  assert.equal(genUsageLine("m", undefined), null);
+});
