@@ -39,6 +39,29 @@ export function isCapacityError(e: unknown): boolean {
 }
 export const CAPACITY_PAUSE_MS = 15_000;
 
+/** The binding returns the platform's token accounting on every
+ *  non-stream completion; the engine discards it today, so per-answer
+ *  economics had to be estimated instead of measured. One log line per
+ *  generation makes the ask path's token cost readable from a tail or
+ *  the JSON logs (each line carries the request id, so one ask's calls
+ *  group by it). */
+export function genUsageLine(model: string, res: any): string | null {
+  const u = res?.usage;
+  if (!u || typeof u !== "object") return null;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const parts: string[] = [];
+  const inp = n(u.prompt_tokens);
+  const out = n(u.completion_tokens);
+  const cached = n(u.prompt_cache_hit_tokens);
+  const reasoning = n(u.completion_tokens_details?.reasoning_tokens);
+  if (inp !== null) parts.push(`in=${inp}`);
+  if (out !== null) parts.push(`out=${out}`);
+  if (cached !== null) parts.push(`cached=${cached}`);
+  if (reasoning !== null) parts.push(`reasoning=${reasoning}`);
+  if (!parts.length) return null;
+  return `gen usage: ${model} ${parts.join(" ")}`;
+}
+
 export async function rerank(
   ai: AnyAi,
   model: string,
@@ -96,8 +119,16 @@ export async function generateOnce(env: any, model: string, messages: any[], eff
       // shipped blank answers; treating it as a failure falls through to
       // the retry and then the fallback model, so the service rides out
       // the mode instead of serving nothing.
-      if (typeof res?.response === "string" && res.response.trim()) return res.response;
-      if (typeof res?.choices?.[0]?.message?.content === "string" && res.choices[0].message.content.trim()) return res.choices[0].message.content;
+      if (typeof res?.response === "string" && res.response.trim()) {
+        const line = genUsageLine(model, res);
+        if (line) console.log(line);
+        return res.response;
+      }
+      if (typeof res?.choices?.[0]?.message?.content === "string" && res.choices[0].message.content.trim()) {
+        const line = genUsageLine(model, res);
+        if (line) console.log(line);
+        return res.choices[0].message.content;
+      }
       if (attempt === 0) console.error("generate returned empty:", model);
     } catch (e) {
       console.error("generate failed:", model, String(e).slice(0, 120));

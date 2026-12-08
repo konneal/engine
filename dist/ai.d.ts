@@ -8,6 +8,13 @@ export declare function embed(ai: ModelRunner, _model: string, text: string): Pr
  *  exhausted it and half the judging calls failed. */
 export declare function isCapacityError(e: unknown): boolean;
 export declare const CAPACITY_PAUSE_MS = 15000;
+/** The binding returns the platform's token accounting on every
+ *  non-stream completion; the engine discards it today, so per-answer
+ *  economics had to be estimated instead of measured. One log line per
+ *  generation makes the ask path's token cost readable from a tail or
+ *  the JSON logs (each line carries the request id, so one ask's calls
+ *  group by it). */
+export declare function genUsageLine(model: string, res: any): string | null;
 export declare function rerank(ai: AnyAi, model: string, query: string, texts: string[]): Promise<number[] | null>;
 export declare function generateOnce(env: any, model: string, messages: any[], effort?: string): Promise<string | null>;
 export {};

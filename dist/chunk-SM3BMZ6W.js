@@ -2,7 +2,7 @@ import {
   embed,
   rerank,
   unitPayloadRows
-} from "./chunk-E7UAGHCR.js";
+} from "./chunk-26AV3XSH.js";
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
