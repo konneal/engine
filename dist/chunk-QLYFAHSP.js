@@ -4,7 +4,7 @@ import {
 import {
   bubbleConfirmPage,
   isAllowedBubbleOrigin
-} from "./chunk-CZO5Q6V2.js";
+} from "./chunk-OYAIBCAY.js";
 import {
   embed,
   hasLane,
@@ -13,7 +13,7 @@ import {
   portModelRunner,
   portStore,
   rerank
-} from "./chunk-YXQGR6I4.js";
+} from "./chunk-RZSQ27CG.js";
 import {
   DATASETS,
   LIMITS,
@@ -25,7 +25,7 @@ import {
   roleModel,
   sha256Hex,
   today
-} from "./chunk-T4EAR4GE.js";
+} from "./chunk-GLR3HEXM.js";
 import {
   P
 } from "./chunk-3FYJM7LH.js";
@@ -22664,12 +22664,15 @@ var multiQuery = {
   run: async (c) => {
     const variantResults = (await c.lane["multi-query"]).filter((r) => r.length > 0);
     if (variantResults.length > 0) {
-      const allRankings = [toHits(c.matches), ...variantResults];
+      const allRankings = [
+        { hits: toHits(c.matches), weight: THRESHOLDS.multiQueryPrimaryWeight },
+        ...variantResults.map((hits) => ({ hits, weight: 1 }))
+      ];
       const scores = /* @__PURE__ */ new Map();
       const byId = /* @__PURE__ */ new Map();
-      allRankings.forEach((ranking) => {
-        ranking.forEach((h, i) => {
-          scores.set(h.id, (scores.get(h.id) ?? 0) + 1 / (RRF_K + i + 1));
+      allRankings.forEach(({ hits, weight }) => {
+        hits.forEach((h, i) => {
+          scores.set(h.id, (scores.get(h.id) ?? 0) + weight / (RRF_K + i + 1));
           byId.set(h.id, h);
         });
       });
