@@ -141,6 +141,13 @@ export declare const THRESHOLDS: {
      *  pool itself stays unscoped — the process answer must survive). */
     readonly namedDocShareK: 8;
     readonly namedDocShareSeats: 2;
+    /** Multi-query fusion, primary weight — the RAG-fusion RRF counts the
+     *  USER'S ranking this many times a variant's. The variants are
+     *  model-generated and drift draw to draw (the measured pool-churn
+     *  class behind the standing retrieval variance); at 2.0 a variant-only
+     *  document needs roughly two variants' agreement to outrank a
+     *  primary-top passage — recall keeps, drift damps. */
+    readonly multiQueryPrimaryWeight: 2;
     /** Typed-pin clause completion — how many of the top-ranked prose
      *  clauses have their typed siblings (table/figure/formula under the
      *  same exact clause) fetched from D1, so the answering object is a

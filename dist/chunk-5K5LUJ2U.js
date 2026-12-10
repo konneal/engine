@@ -6,28 +6,28 @@ import {
   sessionFrom,
   telemetry,
   understandQuery
-} from "./chunk-FGPHEKPI.js";
+} from "./chunk-QLYFAHSP.js";
 import {
   corsHeaders,
   err,
   json,
   readJson,
   validateQuery
-} from "./chunk-CZO5Q6V2.js";
+} from "./chunk-OYAIBCAY.js";
 import {
   entitlementScope,
   standardKeysFrom
-} from "./chunk-2JOCRHNG.js";
+} from "./chunk-5IIQDO27.js";
 import {
   portModelRunner
-} from "./chunk-YXQGR6I4.js";
+} from "./chunk-RZSQ27CG.js";
 import {
   LIMITS,
   MODELS,
   num,
   roleModel,
   sha256Hex
-} from "./chunk-T4EAR4GE.js";
+} from "./chunk-GLR3HEXM.js";
 
 // workers/worker_public/src/search.ts
 async function handleSearch(env, ctx, req, tier, key) {
