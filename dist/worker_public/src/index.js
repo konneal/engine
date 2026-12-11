@@ -393,42 +393,75 @@ var precision_default = 'You judge CONTEXT PRECISION for a retrieval system over
 
 // workers/worker_public/src/visionFallback.ts
 var DEFAULT_VISION_FALLBACK_URL = "https://api.z.ai/api/paas/v4/chat/completions";
+var DEFAULT_VISION_FALLBACK_ANTHROPIC_URL = "https://api.z.ai/api/anthropic/v1/messages";
 function visionFallbackConfig(env) {
   const key = typeof env.VISION_FALLBACK_KEY === "string" ? env.VISION_FALLBACK_KEY.trim() : "";
   const model = typeof env.VISION_FALLBACK_MODEL === "string" ? env.VISION_FALLBACK_MODEL.trim() : "";
   if (!key || !model) return null;
+  const api = env.VISION_FALLBACK_API?.trim().toLowerCase() === "anthropic" ? "anthropic" : "openai";
   const override = typeof env.VISION_FALLBACK_URL === "string" ? env.VISION_FALLBACK_URL.trim() : "";
-  const url = /^https:\/\/\S+$/.test(override) ? override : DEFAULT_VISION_FALLBACK_URL;
-  return { url, key, model };
+  const url = /^https:\/\/\S+$/.test(override) ? override : api === "anthropic" ? DEFAULT_VISION_FALLBACK_ANTHROPIC_URL : DEFAULT_VISION_FALLBACK_URL;
+  return { url, key, model, api };
+}
+function visionFallbackBody(cfg, ask) {
+  if (cfg.api === "anthropic") {
+    return {
+      model: cfg.model,
+      max_tokens: ask.maxTokens,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: ask.prompt },
+            { type: "image", source: { type: "base64", media_type: ask.mime, data: ask.b64 } }
+          ]
+        }
+      ]
+    };
+  }
+  return {
+    model: cfg.model,
+    max_tokens: ask.maxTokens,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: ask.prompt },
+          { type: "image_url", image_url: { url: `data:${ask.mime};base64,${ask.b64}` } }
+        ]
+      }
+    ]
+  };
+}
+function visionFallbackText(cfg, d) {
+  if (cfg.api === "anthropic") {
+    const blocks = Array.isArray(d?.content) ? d.content : [];
+    const text2 = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("").trim();
+    return text2 || null;
+  }
+  const content = d?.choices?.[0]?.message?.content;
+  const text = typeof content === "string" ? content : "";
+  return text.trim() || null;
 }
 async function visionFallbackComplete(cfg, ask, fetchFn = fetch, timeoutMs = 6e4) {
   try {
     const res = await fetchFn(cfg.url, {
       method: "POST",
-      headers: { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: cfg.model,
-        max_tokens: ask.maxTokens,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: ask.prompt },
-              { type: "image_url", image_url: { url: `data:${ask.mime};base64,${ask.b64}` } }
-            ]
-          }
-        ]
-      }),
+      headers: {
+        authorization: `Bearer ${cfg.key}`,
+        "content-type": "application/json",
+        // z.ai's anthropic door accepts the version header the harness
+        // sends; harmless on the OpenAI-shaped door
+        ...cfg.api === "anthropic" ? { "anthropic-version": "2023-06-01" } : {}
+      },
+      body: JSON.stringify(visionFallbackBody(cfg, ask)),
       signal: AbortSignal.timeout(timeoutMs)
     });
     if (!res.ok) {
       console.log("vision fallback: HTTP", res.status);
       return null;
     }
-    const d = await res.json();
-    const content = d?.choices?.[0]?.message?.content;
-    const text = typeof content === "string" ? content : "";
-    return text.trim() || null;
+    return visionFallbackText(cfg, await res.json());
   } catch (e) {
     console.log("vision fallback failed:", String(e).slice(0, 120));
     return null;
