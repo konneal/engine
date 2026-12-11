@@ -4,7 +4,7 @@
 // configured, never assumed — no key or no model, no fallback.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_VISION_FALLBACK_ANTHROPIC_URL, DEFAULT_VISION_FALLBACK_URL, visionFallbackBody, visionFallbackComplete, visionFallbackConfig, visionFallbackText } from "../workers/worker_public/src/visionFallback.ts";
+import { DEFAULT_VISION_FALLBACK_ANTHROPIC_URL, DEFAULT_VISION_FALLBACK_URL, VISION_FALLBACK_MIN_TOKENS, visionFallbackBody, visionFallbackComplete, visionFallbackConfig, visionFallbackText } from "../workers/worker_public/src/visionFallback.ts";
 
 test("no fallback without BOTH a key and a model; the URL override must be https", () => {
   assert.equal(visionFallbackConfig({}), null);
@@ -78,7 +78,7 @@ test("the anthropic wire shape: an image SOURCE part, content[].text back — as
   const cfg = { url: "https://api.z.ai/api/anthropic/v1/messages", key: "k", model: "glm-5.3-flash", api: "anthropic" as const };
   const body = visionFallbackBody(cfg, { prompt: "Describe this figure.", b64: "AAAA", mime: "image/png", maxTokens: 300 });
   assert.equal(body.model, "glm-5.3-flash");
-  assert.equal(body.max_tokens, 300);
+  assert.equal(body.max_tokens, VISION_FALLBACK_MIN_TOKENS, "a starved budget is raised to the floor — the thinking block must not eat it");
   const parts = (body.messages as any[])[0].content;
   assert.equal(parts[0].type, "text");
   assert.equal(parts[1].type, "image");
@@ -104,4 +104,20 @@ test("the anthropic dialect fails null like the first — the 1113 balance answe
   const cfg = { url: "https://api.z.ai/api/anthropic/v1/messages", key: "k", model: "glm-5.3-flash", api: "anthropic" as const };
   const err = captureFetch(429, { error: { code: "1113", message: "Insufficient balance or no resource package. Please recharge." } });
   assert.equal(await visionFallbackComplete(cfg, { prompt: "p", b64: "AAAA", mime: "image/png", maxTokens: 300 }, err.fn), null);
+});
+
+// ── the budget floor (engine 0.2.208) ───────────────────────────────────
+// Measured 2026-12-11 on z.ai's anthropic door: glm-5.3-flash opens with
+// a `thinking` block — at 256/512 tokens it spends the whole budget
+// there (stop=max_tokens, no text); at 1024 it completes. The route hands
+// the fallback the very budget that starved the platform model, so the
+// floor is what makes the fallback an answer instead of a second silence.
+test("the fallback's budget is floored at the GLM law's 3072 and never lowered", () => {
+  const cfg = { url: "https://api.z.ai/api/anthropic/v1/messages", key: "k", model: "glm-5.3-flash", api: "anthropic" as const };
+  assert.equal(VISION_FALLBACK_MIN_TOKENS, 3072);
+  assert.equal(visionFallbackBody(cfg, { prompt: "p", b64: "AAAA", mime: "image/png", maxTokens: 256 }).max_tokens, 3072);
+  assert.equal(visionFallbackBody(cfg, { prompt: "p", b64: "AAAA", mime: "image/png", maxTokens: 1024 }).max_tokens, 3072);
+  assert.equal(visionFallbackBody(cfg, { prompt: "p", b64: "AAAA", mime: "image/png", maxTokens: 4096 }).max_tokens, 4096);
+  // the OpenAI-shaped door gets the same floor — the starvation was never dialect-specific
+  assert.equal(visionFallbackBody({ ...cfg, api: "openai" }, { prompt: "p", b64: "AAAA", mime: "image/png", maxTokens: 8 }).max_tokens, 3072);
 });

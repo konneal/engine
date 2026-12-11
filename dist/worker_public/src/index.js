@@ -393,6 +393,7 @@ var precision_default = 'You judge CONTEXT PRECISION for a retrieval system over
 
 // workers/worker_public/src/visionFallback.ts
 var DEFAULT_VISION_FALLBACK_URL = "https://api.z.ai/api/paas/v4/chat/completions";
+var VISION_FALLBACK_MIN_TOKENS = 3072;
 var DEFAULT_VISION_FALLBACK_ANTHROPIC_URL = "https://api.z.ai/api/anthropic/v1/messages";
 function visionFallbackConfig(env) {
   const key = typeof env.VISION_FALLBACK_KEY === "string" ? env.VISION_FALLBACK_KEY.trim() : "";
@@ -404,10 +405,11 @@ function visionFallbackConfig(env) {
   return { url, key, model, api };
 }
 function visionFallbackBody(cfg, ask) {
+  const maxTokens = Math.max(ask.maxTokens, VISION_FALLBACK_MIN_TOKENS);
   if (cfg.api === "anthropic") {
     return {
       model: cfg.model,
-      max_tokens: ask.maxTokens,
+      max_tokens: maxTokens,
       messages: [
         {
           role: "user",
@@ -421,7 +423,7 @@ function visionFallbackBody(cfg, ask) {
   }
   return {
     model: cfg.model,
-    max_tokens: ask.maxTokens,
+    max_tokens: maxTokens,
     messages: [
       {
         role: "user",
