@@ -2,29 +2,100 @@
 // caption and judge lanes only. The platform's single image-capable model
 // returns an empty generation for some figures (8 of 24 in the 2026-10-27
 // A/B; 3 of 4 dry-runs on 2026-12-05); when it does, the same question is
-// asked of an OpenAI-compatible vision model outside the platform (the
-// estate's z.ai account, directly or through an AI Gateway). Configured,
-// never assumed: no key or no model, no fallback — the route reports the
-// empty generation exactly as it does today. Serving never calls this: the
-// answer path reads the description a figure carries, and this is how a
-// figure gets one.
+// asked of a vision model outside the platform (the estate's z.ai account,
+// directly or through an AI Gateway). Configured, never assumed: no key or
+// no model, no fallback — the route reports the empty generation exactly
+// as it does today. Serving never calls this: the answer path reads the
+// description a figure carries, and this is how a figure gets one.
+//
+// TWO DIALECTS (engine 0.2.207): the estate's z.ai subscription is funded
+// on the provider's ANTHROPIC-COMPATIBLE door (/api/anthropic — the
+// coding-plan path the harness itself rides), NOT on the pay-as-you-go
+// paas/v4 chat/completions door, where the same key answers 1113
+// insufficient balance. VISION_FALLBACK_API = "anthropic" speaks
+// {model, max_tokens, messages} with an `image` source part and reads
+// `content[].text`; the default stays the OpenAI-compatible shape.
 export interface VisionFallbackConfig {
   url: string;
   key: string;
   model: string;
+  api: "openai" | "anthropic";
 }
 
 export const DEFAULT_VISION_FALLBACK_URL = "https://api.z.ai/api/paas/v4/chat/completions";
+export const DEFAULT_VISION_FALLBACK_ANTHROPIC_URL = "https://api.z.ai/api/anthropic/v1/messages";
 
-type FallbackEnv = { VISION_FALLBACK_KEY?: string; VISION_FALLBACK_MODEL?: string; VISION_FALLBACK_URL?: string };
+type FallbackEnv = {
+  VISION_FALLBACK_KEY?: string;
+  VISION_FALLBACK_MODEL?: string;
+  VISION_FALLBACK_URL?: string;
+  VISION_FALLBACK_API?: string;
+};
 
 export function visionFallbackConfig(env: FallbackEnv): VisionFallbackConfig | null {
   const key = typeof env.VISION_FALLBACK_KEY === "string" ? env.VISION_FALLBACK_KEY.trim() : "";
   const model = typeof env.VISION_FALLBACK_MODEL === "string" ? env.VISION_FALLBACK_MODEL.trim() : "";
   if (!key || !model) return null;
+  const api: "openai" | "anthropic" = env.VISION_FALLBACK_API?.trim().toLowerCase() === "anthropic" ? "anthropic" : "openai";
   const override = typeof env.VISION_FALLBACK_URL === "string" ? env.VISION_FALLBACK_URL.trim() : "";
-  const url = /^https:\/\/\S+$/.test(override) ? override : DEFAULT_VISION_FALLBACK_URL;
-  return { url, key, model };
+  const url = /^https:\/\/\S+$/.test(override)
+    ? override
+    : api === "anthropic"
+      ? DEFAULT_VISION_FALLBACK_ANTHROPIC_URL
+      : DEFAULT_VISION_FALLBACK_URL;
+  return { url, key, model, api };
+}
+
+/** The request body in the configured dialect — pure, so the wire shapes
+ *  are unit-testable without a network. */
+export function visionFallbackBody(
+  cfg: VisionFallbackConfig,
+  ask: { prompt: string; b64: string; mime: string; maxTokens: number },
+): Record<string, unknown> {
+  if (cfg.api === "anthropic") {
+    return {
+      model: cfg.model,
+      max_tokens: ask.maxTokens,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: ask.prompt },
+            { type: "image", source: { type: "base64", media_type: ask.mime, data: ask.b64 } },
+          ],
+        },
+      ],
+    };
+  }
+  return {
+    model: cfg.model,
+    max_tokens: ask.maxTokens,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: ask.prompt },
+          { type: "image_url", image_url: { url: `data:${ask.mime};base64,${ask.b64}` } },
+        ],
+      },
+    ],
+  };
+}
+
+/** The message text from a response in the configured dialect — pure. */
+export function visionFallbackText(cfg: VisionFallbackConfig, d: any): string | null {
+  if (cfg.api === "anthropic") {
+    const blocks = Array.isArray(d?.content) ? d.content : [];
+    const text = blocks
+      .filter((b: any) => b?.type === "text" && typeof b.text === "string")
+      .map((b: any) => b.text)
+      .join("")
+      .trim();
+    return text || null;
+  }
+  const content = d?.choices?.[0]?.message?.content;
+  const text = typeof content === "string" ? content : "";
+  return text.trim() || null;
 }
 
 /** One image-conditioned completion. Returns the message text, or null
@@ -38,30 +109,21 @@ export async function visionFallbackComplete(
   try {
     const res = await fetchFn(cfg.url, {
       method: "POST",
-      headers: { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: cfg.model,
-        max_tokens: ask.maxTokens,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: ask.prompt },
-              { type: "image_url", image_url: { url: `data:${ask.mime};base64,${ask.b64}` } },
-            ],
-          },
-        ],
-      }),
+      headers: {
+        authorization: `Bearer ${cfg.key}`,
+        "content-type": "application/json",
+        // z.ai's anthropic door accepts the version header the harness
+        // sends; harmless on the OpenAI-shaped door
+        ...(cfg.api === "anthropic" ? { "anthropic-version": "2023-06-01" } : {}),
+      },
+      body: JSON.stringify(visionFallbackBody(cfg, ask)),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
       console.log("vision fallback: HTTP", res.status);
       return null;
     }
-    const d = (await res.json()) as any;
-    const content = d?.choices?.[0]?.message?.content;
-    const text = typeof content === "string" ? content : "";
-    return text.trim() || null;
+    return visionFallbackText(cfg, (await res.json()) as any);
   } catch (e) {
     console.log("vision fallback failed:", String(e).slice(0, 120));
     return null;
