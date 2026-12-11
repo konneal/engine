@@ -5,6 +5,17 @@ export interface VisionFallbackConfig {
     api: "openai" | "anthropic";
 }
 export declare const DEFAULT_VISION_FALLBACK_URL = "https://api.z.ai/api/paas/v4/chat/completions";
+/** The fallback's output budget is never the starved budget that got us
+ *  here (engine 0.2.208). The caption route hands the fallback its own
+ *  `max_tokens` — but the route is consulting the fallback precisely
+ *  BECAUSE a small budget starved a reasoning model, and the outside
+ *  models reason too: measured 2026-12-11 on z.ai's anthropic door,
+ *  glm-5.3-flash opens with a `thinking` block and at 256/512 tokens
+ *  spends the whole budget there (stop=max_tokens, no text); at 1024 it
+ *  completes (621 out). The GLM-5 call-site law — budgets 3072+ or the
+ *  reasoning starves the content — applied at the fallback: the budget
+ *  is raised to this floor, never lowered. */
+export declare const VISION_FALLBACK_MIN_TOKENS = 3072;
 export declare const DEFAULT_VISION_FALLBACK_ANTHROPIC_URL = "https://api.z.ai/api/anthropic/v1/messages";
 type FallbackEnv = {
     VISION_FALLBACK_KEY?: string;
