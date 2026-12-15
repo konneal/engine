@@ -4,6 +4,7 @@
 // index.ts routes here; this module owns the answer contract.
 
 import { LIMITS, MODELS, THRESHOLDS, num, sha256Hex, roleModel, answerEffort, requestEffort, effortBudget, generationSampling, DATASETS } from "./config";
+import { conversationalLane } from "./conversationalGate";
 import { portModelRunner } from "./env.ts";
 import { refCodec } from "./codecs";
 import { buildMessages, citations, fill, promptVars, retrieve, retrievalQuery, identityNote, splitHistory, listwiseRerank, refusalAnswer, Hit } from "./pipeline";
@@ -748,7 +749,7 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
   // refusal) — gating on usedHits left every refusal "cited" and the
   // wall dark through three deploys (2026-10-11)
   const answerCites = (t: string) => /\[[^\]]+\]/.test(t);
-  const refusalScope = (cited: boolean, offerLed = false) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge, ...(offerLed ? { offerLed: true } : {}) });
+  const refusalScope = (cited: boolean, offerLed = false) => ({ cited, conversational: conversationalLane(understanding?.intent, !!platformQuestion?.knowledge, declaredCtx?.kind), ...(offerLed ? { offerLed: true } : {}) });
   // a query naming a model node (/req/…, /term/…) is node-SCOPED: its
   // ── Option C: optimistic parallel retrieval ──
   // The dense lane (folded-query embed + unfiltered Vectorize query) runs
@@ -1002,8 +1003,16 @@ let convEntities: Array<{ entity: string; kind: string }> = [];
     ? platformKnowledgeQuestion(q.query, ops, [], DATASETS())
     : { knowledge: false, corpora: platformCorpora };
   // the refusal scope and the read echo report the route the turn
-  // actually took
-  const conversational = understanding?.intent === "conversational" && !platformQuestion.knowledge;
+  // actually took. A DECLARED ACCOUNT CHIP vetoes the conversational lane
+  // (engine 0.2.209): "Where is my application?" classified conversational
+  // in 1 of 6 draws (2026-12-15, live on production), the early return
+  // predates the account block, and the answer shipped with
+  // `context_applied.kind = "none"` — the sign-in note lost, the chip the
+  // user pointed at in the UI silently dropped. The declared context is a
+  // HARD scope that outranks the routing opinion — the same law as the
+  // seal's (the chip keeps its dense filter even when the classifier emits
+  // process_intent): an account-shaped turn is never small talk.
+  const conversational = conversationalLane(understanding?.intent, !!platformQuestion.knowledge, declaredCtx?.kind);
 
   // Conversational route, decided by query UNDERSTANDING (any language, any
   // phrasing) — not string matching. No retrieval: nothing in the corpus
