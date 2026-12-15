@@ -134,6 +134,11 @@ import {
   P
 } from "./chunk-3FYJM7LH.js";
 
+// workers/worker_public/src/conversationalGate.ts
+function conversationalLane(intent, platformKnowledge, declaredKind) {
+  return intent === "conversational" && !platformKnowledge && declaredKind !== "account";
+}
+
 // workers/worker_public/src/internal_gateway.ts
 async function retrieveInternal(service, auth, query) {
   try {
@@ -2679,7 +2684,7 @@ async function handleAsk(env, ctx, req, tier, key) {
     }
     let understanding = null;
     const answerCites = (t) => /\[[^\]]+\]/.test(t);
-    const refusalScope = (cited, offerLed = false) => ({ cited, conversational: understanding?.intent === "conversational" && !platformQuestion.knowledge, ...offerLed ? { offerLed: true } : {} });
+    const refusalScope = (cited, offerLed = false) => ({ cited, conversational: conversationalLane(understanding?.intent, !!platformQuestion?.knowledge, declaredCtx?.kind), ...offerLed ? { offerLed: true } : {} });
     let optimisticVec = null;
     let optimisticHits = [];
     const t0 = Date.now();
@@ -2831,7 +2836,7 @@ Certificates are issued per recommendation family \u2014 the register carries no
     const registerCitation = registerOwns ? [{ docidentifier: `${P().publisher.name}-CS certificate register`, corpus: "register" }] : [];
     const escalationCitation = () => escalatedDoc ? [{ docidentifier: `${escalatedDoc.docidentifier} (the complete publication)`, corpus: "escalated" }] : [];
     const platformQuestion = understanding?.intent === "conversational" ? platformKnowledgeQuestion(q2.query, ops, [], DATASETS()) : { knowledge: false, corpora: platformCorpora };
-    const conversational = understanding?.intent === "conversational" && !platformQuestion.knowledge;
+    const conversational = conversationalLane(understanding?.intent, !!platformQuestion.knowledge, declaredCtx?.kind);
     if (conversational) {
       const queryHash2 = await sha256Hex(q2.query);
       const messages2 = [
